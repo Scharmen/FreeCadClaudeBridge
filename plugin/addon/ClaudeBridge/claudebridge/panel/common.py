@@ -30,7 +30,8 @@ MODE_LABELS = {"default": "Ask before acting", "acceptEdits": "Accept edits", "p
 
 
 FALLBACK_MODELS = [{"value": "default", "displayName": "Default"}, {"value": "opus", "displayName": "Opus"},
-                   {"value": "sonnet", "displayName": "Sonnet"}, {"value": "haiku", "displayName": "Haiku"}]
+                   {"value": "sonnet", "displayName": "Sonnet"}, {"value": "haiku", "displayName": "Haiku"},
+                   {"value": "fable", "displayName": "Fable"}]
 
 
 LOCAL_COMMANDS = [("clear", "Start a new conversation"), ("new", "Start a new conversation"),

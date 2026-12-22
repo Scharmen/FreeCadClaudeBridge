@@ -617,6 +617,7 @@ class ChatPanel(SidebarMixin, ApprovalsMixin, AttachmentsMixin, UpdatesMixin, Qt
     # ----- session info: commands, models, account
 
     def _on_ready(self, info: dict[str, Any]) -> None:
+        info = {**info, "models": usage.with_current(info.get("models") or [])}
         fresh = usage.new_models(self.info.get("models") or [], info.get("models") or [])
         self.info = info
         try:
@@ -651,10 +652,11 @@ class ChatPanel(SidebarMixin, ApprovalsMixin, AttachmentsMixin, UpdatesMixin, Qt
         for box in (self.model_box, self.effort_box, self.pmode_box):
             box.blockSignals(True)
         self.model_box.clear()
-        for label, value, tip in usage.model_items(info.get("models") or FALLBACK_MODELS):
+        models = info.get("models") or FALLBACK_MODELS
+        for label, value, tip in usage.model_items(models):
             self.model_box.addItem(label, value)
             self.model_box.setItemData(self.model_box.count() - 1, tip, QtCore.Qt.ToolTipRole)
-        self._select_quiet(self.model_box, _params().GetString("Model", "default"))
+        self._select_quiet(self.model_box, usage.listed_value(_params().GetString("Model", "default"), models))
         self._fill_effort()
         self._select_quiet(self.pmode_box, _params().GetString("PermissionMode", "default"))
         for box in (self.model_box, self.effort_box, self.pmode_box):

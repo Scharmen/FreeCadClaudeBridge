@@ -57,8 +57,8 @@ def test_a_crease_splits_the_skin_along_that_line():
     assert np.allclose(a["poles"][:, -1], b["poles"][:, 0])
 
 
-def test_a_cross_section_with_only_two_lines_is_straight():
-    patch = sm.patches([{"points": wavy_line(0, 0)}, {"points": wavy_line(900, 0)}], 9)[0]
+def test_a_cross_section_with_only_two_lines_off_the_centre_is_straight():
+    patch = sm.patches([{"points": wavy_line(900, 0)}, {"points": wavy_line(1500, 0)}], 9)[0]
     assert patch["v_degree"] == 1
 
 
@@ -68,3 +68,30 @@ def test_a_cross_section_with_only_two_lines_is_straight():
 ])
 def test_inflections_counts_changes_of_bending(points, count):
     assert sm.inflections(np.array(points, float), floor=0.0) == count
+
+
+def _roof(crease=False, bottom=False):
+    """Half sections from the top centre (z 100) over a shoulder (z 80) to the bottom centre."""
+    x = np.linspace(0, 400, 7)
+    lines = [(0, 100), (60, 95), (100, 80), (100, 30), (0, 20)]
+    out = [{"points": np.c_[x, np.full(7, float(y)), np.full(7, float(z))]} for y, z in lines]
+    out[2]["crease"] = True
+    out[0]["crease"] = crease
+    return out
+
+
+def _slope(patch, v):
+    a, b = sm.evaluate_surface(patch, np.array([0.5]), np.array([v, v + 1e-4 if v < 0.5 else v - 1e-4]))[0]
+    return abs((b[2] - a[2]) / (b[1] - a[1]))
+
+
+def test_the_centre_line_is_level_across_so_the_mirrored_half_leaves_no_ridge():
+    top, side = sm.patches(_roof(), 7)
+    assert _slope(top, 0.0) < 0.002 and _slope(side, 1.0) < 0.002
+    at = sm.evaluate_surface(top, np.array([0.5]), top["line_params"])[0]
+    assert np.allclose(at[:, 1:], [[0, 100], [60, 95], [100, 80]], atol=1e-6), "still through every line"
+
+
+def test_a_crease_on_the_centre_line_keeps_a_ridge():
+    top, _side = sm.patches(_roof(crease=True), 7)
+    assert _slope(top, 0.0) > 0.02

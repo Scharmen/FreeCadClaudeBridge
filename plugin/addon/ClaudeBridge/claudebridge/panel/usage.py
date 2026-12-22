@@ -7,6 +7,7 @@ and cost with the turn's result, and the subscription's usage windows in rate_li
 
 from __future__ import annotations
 
+import re
 import time
 from typing import Any
 
@@ -190,6 +191,48 @@ def plan_name(profile: dict[str, Any], token_type: str | None = None) -> str | N
     if token_type:
         return PLAN_NAMES.get(token_type.lower(), token_type)
     return None
+
+
+# The newest model of each family. Claude Code's own list wins; this fills the gap while it lags behind.
+CURRENT_MODELS = (("claude-opus-5-6", "Opus 5.6", "Best for everyday, complex tasks"),
+                  ("claude-sonnet-5-6", "Sonnet 5.6", "Efficient for routine tasks"),
+                  ("claude-fable-5-2", "Fable 5.2", "Most capable for your hardest and longest-running tasks"),
+                  ("claude-haiku-5-5", "Haiku 5.5", "Fastest for quick answers"))
+MODEL_ID = re.compile(r"claude-([a-z]+)-(\d+)(?:-(\d{1,2}))?(?:-\d{8})?(?:\[1m\])?")
+
+
+def _version(model_id: Any) -> tuple[str, tuple[int, int]] | None:
+    """('opus', (5, 6)) of 'claude-opus-5-6'; None for anything else (other platforms' IDs)."""
+    m = MODEL_ID.fullmatch(str(model_id or ""))
+    return (m.group(1), (int(m.group(2)), int(m.group(3) or 0))) if m else None
+
+
+def with_current(models: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Claude Code's list, plus the current model of a family it only knows an older version of. An older
+    Claude Code runs a newer model when it gets the full ID."""
+    newest: dict[str, tuple[int, int]] = {}
+    for m in models:
+        found = _version(m.get("resolvedModel"))
+        if found:
+            newest[found[0]] = max(newest.get(found[0], (0, 0)), found[1])
+    extra = []
+    for model_id, name, what in CURRENT_MODELS:
+        family, version = _version(model_id) or ("", (0, 0))
+        if family in newest and newest[family] < version:
+            extra.append({"value": model_id, "resolvedModel": model_id, "displayName": name,
+                          "description": f"{what}\nYour Claude Code does not list it yet; `claude update` in a "
+                                         "terminal brings the short names up to date.",
+                          "supportsEffort": True, "supportedEffortLevels": ["low", "medium", "high", "xhigh", "max"]})
+    at = next((i + 1 for i, m in enumerate(models) if m.get("value") == "default"), 0)
+    return [*models[:at], *extra, *models[at:]]
+
+
+def listed_value(saved: str, models: list[dict[str, Any]]) -> str:
+    """The list's entry for a saved choice: itself, or the alias that now stands for the same model."""
+    if any(m.get("value") == saved for m in models):
+        return saved
+    return next((str(m["value"]) for m in models if m.get("resolvedModel") == saved and m.get("value") != "default"),
+                saved)
 
 
 def new_models(old: list[dict[str, Any]], new: list[dict[str, Any]]) -> list[str]:

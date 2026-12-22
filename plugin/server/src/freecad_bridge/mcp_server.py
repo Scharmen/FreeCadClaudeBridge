@@ -709,9 +709,13 @@ PART_CODE = """
 import json as _json
 _d = doc if doc is not None else App.newDocument("Parts")
 for _n in _json.loads({replace!r}):
-    if _d.getObject(_n) is None:
+    _old = _d.getObject(_n)
+    if _old is None:
         raise ValueError("replace: no object " + _n)
+    for _c in [_m.Name for _m in _old.Group] if _old.TypeId == "App::DocumentObjectGroup" else []:
+        _d.removeObject(_c)
     _d.removeObject(_n)
+_group = _d.addObject("App::DocumentObjectGroup", {group!r}) if {group!r} else None
 _at = Vector(*_json.loads({at!r}))
 _made = []
 for _p in _json.loads({parts!r}):
@@ -724,8 +728,12 @@ for _p in _json.loads({parts!r}):
     _o.addProperty("App::PropertyString", "Parameters", "Standard part", "make_part parameters (JSON)")
     _o.Family = {family!r}
     _o.Parameters = {params!r}
+    if _p.get("color") and getattr(_o, "ViewObject", None) is not None:
+        _o.ViewObject.ShapeColor = tuple(int(_p["color"][_i:_i + 2], 16) / 255 for _i in (1, 3, 5))
+    if _group is not None:
+        _group.addObject(_o)
     _made.append(_o.Name)
-_result = _made
+_result = {{"names": _made, "group": _group.Name if _group is not None else None}}
 """
 HEADLESS_PART = """\
 import importlib.util as _u, json as _j, sys as _s
@@ -743,13 +751,13 @@ async def make_part(family: str = "list", params: dict[str, Any] | None = None, 
                     instance: int | None = None) -> list[Any]:
     """Standard parts: gear, gear_pair, spring, bolt, nut, bolt_nut, thread (bottle necks, caps),
     hinge, enclosure, snap_box, bracket, knob; toys: stud_plate (DUPLO studs), tile_connector (joins
-    tiles); vehicles: wheel (tyre, spoked rim, brake), lamp (reflector, lens, strip), pattern
-    (honeycomb, slats, mesh, holes for grilles and vents); faired_body for a smooth car or boat body
-    from feature lines. family="list" lists families with parameters and defaults. Use it instead of
+    tiles); vehicles: car (whole and coloured: start any car here), wheel, lamp, pattern (honeycomb,
+    slats, mesh, holes for grilles and vents);
+    faired_body for a smooth car or boat body from feature lines.
+    family="list" lists families with parameters and defaults. Use it instead of
     building these by hand. Each part is a solid in one undo step, in its mounted position; at=[x, y,
     z] moves the group. To change sizes call it again with replace=["ObjectName"]; the object's Family
-    and Parameters properties say how it was made. Answers with a front and side preview: take no other
-    picture."""
+    and Parameters properties say how it was made. Answers with a preview: take no other picture."""
     from .parts import builders_path, catalog
 
     if family == "list":
@@ -769,76 +777,55 @@ async def make_part(family: str = "list", params: dict[str, Any] | None = None, 
         raise ToolError(f"BUILD_FAILED: {family} {text}: " + (out.get("killed") or out["output"][-800:]))
     made = out["result"]
     code = PART_CODE.format(replace=json.dumps(replace or []), at=json.dumps(list(at or [0, 0, 0])),
-                            parts=json.dumps(made), family=family, params=text)
+                            parts=json.dumps(made), family=family, params=text,
+                            group="Car" if family == "car" else "")
     remember_code(f"# make_part({family!r}, {text}, at={at})")
     res = await _raw("run_python", {"code": code, "doc": doc, "transaction": f"Part {family}"}, timeout_s=120,
                      instance=instance)
-    names = res["result"] if isinstance(res, dict) else []
-    shown = ("valid", "solids", "size_mm", "volume_mm3", "max_distance_to_points_mm")
+    names = res["result"]["names"] if isinstance(res, dict) else []
+    group = res["result"]["group"] if isinstance(res, dict) else None
+    shown = ("size_mm",) if group else ("valid", "solids", "size_mm", "volume_mm3", "max_distance_to_points_mm")
     parts = [{"object": n, **{k: m[k] for k in shown if k in m}}
              for n, m in zip(names, made, strict=True)]
-    return [_dump({"family": family, "parameters": full, "parts": parts,
+    whole = {"group": group, "all_valid_solids": all(m["valid"] and m["solids"] == 1 for m in made)} if group else {}
+    return [_dump({"family": family, "parameters": full, **whole, "parts": parts,
                    "next": "check the parts that meet with check_fit, then add what the request needs"}),
             *(await _preview(names, doc, instance, family) if preview and names else [])]
 
 
-PREVIEW_CODE = """
-import os as _os, time as _time
-_g = Gui.getDocument(doc.Name)
-_v = _g.ActiveView
-_cam = _v.getCamera()
-_anim = _v.isAnimationEnabled() if hasattr(_v, "isAnimationEnabled") else False
-if _anim:
-    _v.setAnimationEnabled(False)
-_sel = [(s.DocumentName, s.ObjectName, list(s.SubElementNames)) for s in Gui.Selection.getSelectionEx("", 0)]
-def _settle():
-    for _i in range(4):
-        Gui.updateGui()
-        _time.sleep(0.03)
-_shots = []
-try:
-    Gui.Selection.clearSelection()
-    for _n in {names!r}:
-        if doc.getObject(_n) is not None:
-            Gui.Selection.addSelection(doc.Name, _n)
-    for _name in ("Front", "Right"):
-        getattr(_v, "view" + _name)()
-        Gui.SendMsgToActiveView("ViewSelection")
-        _settle()
-        _p = _os.path.join({out!r}, _name + ".png")
-        _v.saveImage(_p, {w}, {h}, "White")
-        _shots.append({{"label": _name, "path": _p, "camera": _v.getCamera()}})
-finally:
-    Gui.Selection.clearSelection()
-    for _d, _n, _subs in _sel:
-        for _s in (_subs or [""]):
-            Gui.Selection.addSelection(_d, _n, _s)
-    _v.setCamera(_cam)
-    if _anim:
-        _v.setAnimationEnabled(True)
-_result = _shots
-"""
+async def _render(names: list[str] | None, views: list[str], size: tuple[int, int], title: str | None,
+                  doc: str | None, instance: int | None) -> tuple[bytes, list[float] | None]:
+    """A sheet drawn by the bridge's own renderer, and the box of what it shows (size, then centre)."""
+    from . import render
+
+    out_dir = tempfile.mkdtemp(prefix="render-", dir=_checks_dir())
+    try:
+        code = render.EXPORT_CODE.format(names=names, out=out_dir, limit=render.MAX_TRIANGLES)
+        res = (await _raw("run_python", {"code": code, "doc": doc, "recompute": False, "transaction": "Views"},
+                          timeout_s=120, instance=instance))["result"]
+
+        def work() -> tuple[bytes, list[float]]:
+            scene = render.load(res["items"])
+            box = render.extent(scene)
+            shots = render.draw_views(scene, views, size)
+            return imaging.view_sheet(shots, title or f"Size {box[0]} x {box[1]} x {box[2]} mm"), box
+
+        return await anyio.to_thread.run_sync(work)
+    finally:
+        shutil.rmtree(out_dir, ignore_errors=True)
 
 
 async def _preview(names: list[str], doc: str | None, instance: int | None, title: str) -> list[Any]:
-    """A small front and side picture of the named objects, so the model need not ask for one."""
-    out_dir = tempfile.mkdtemp(prefix="preview-", dir=_checks_dir())
+    """A small picture of the named objects, so the model need not ask for one."""
+    views = ["Isometric rear", "Isometric", "Left", "Front"] if title == "car" else ["Front", "Right"]
     try:
-        code = PREVIEW_CODE.format(names=list(names), out=out_dir, w=400, h=300)
-        res = await _raw("run_python", {"code": code, "doc": doc, "recompute": False, "transaction": "Preview"},
-                         timeout_s=60, instance=instance)
-        shots = []
-        for shot in (res.get("result") or []) if isinstance(res, dict) else []:
-            with open(shot["path"], "rb") as f:
-                shots.append({"label": shot["label"], "png": f.read(), "camera": shot["camera"]})
-        if not shots:
+        png, _box = await _render(list(names), views, (400, 300), f"{title}: {', '.join(views).lower()}", doc, instance)
+    except (ToolError, ValueError, OSError, KeyError, TypeError):
+        found = await _view_sheet(doc, instance)
+        if found is None:
             return []
-        png = await anyio.to_thread.run_sync(lambda: imaging.view_sheet(shots, f"{title}: front and right"))
-        return [Image(data=png, format="png")]
-    except (ToolError, OSError, KeyError, TypeError):
-        return []
-    finally:
-        shutil.rmtree(out_dir, ignore_errors=True)
+        png = found[0]
+    return [Image(data=png, format="png")]
 
 
 SCULPT_CODE = """
@@ -1092,6 +1079,7 @@ async def flex_test(params: list[str] | None = None, factors: list[float] | None
         raise ToolError(str(e)) from e
 
 
+SHEET_VIEWS = ["Isometric", "Front", "Right", "Top"]
 VIEWS_CODE = """
 import os as _os, time as _time
 _g = Gui.getDocument(doc.Name)
@@ -1140,45 +1128,35 @@ _result = {{"shots": _shots, "box": [round(x, 2) for x in _nums] if _nums else N
 async def inspect_views(section: dict[str, Any] | None = None, doc: str | None = None,
                         instance: int | None = None) -> list[Any]:
     """Look at the whole model in one image: isometric, front, right and top, each with the axes and a
-    scale bar, plus the overall size. Your camera is put back. section={"axis": "x"|"y"|"z", "offset":
+    scale bar, plus the overall size, lit so that recesses and dark parts show. section={"axis": "x"|"y"|"z", "offset":
     mm (default: the middle)} adds a cross-section with filled material, to see inside: wall
     thickness, cavities, seats, threads. For sizes and positions trust check_design, not the picture."""
     from .checks import printing, runner
 
-    out_dir = tempfile.mkdtemp(prefix="views-", dir=_checks_dir())
-    try:
-        code = VIEWS_CODE.format(views=["Isometric", "Front", "Right", "Top"], out=out_dir, w=480, h=360)
-        res = (await _raw("run_python", {"code": code, "doc": doc, "recompute": False, "transaction": "Views"},
-                          timeout_s=120, instance=instance))["result"]
-        shots = []
-        for s in res["shots"]:
-            with open(s["path"], "rb") as f:
-                shots.append({"label": s["label"], "png": f.read(), "camera": s["camera"]})
-        box = res["box"]
-        title = f"Size {box[0]} x {box[1]} x {box[2]} mm" if box else "Nothing visible"
-        png = await anyio.to_thread.run_sync(lambda: imaging.view_sheet(shots, title))
-        out: list[Any] = [_dump({"size_mm": box[:3] if box else None, "centre_mm": box[3:] if box else None,
-                                 "views": [s["label"] for s in shots]}), Image(data=png, format="png")]
-        if section is not None:
-            axis = str(section.get("axis", "z")).lower()
-            if axis not in ("x", "y", "z"):
-                raise ToolError("INVALID_ARGS: section axis must be x, y or z")
-            offset = section.get("offset")
-            if offset is None:
-                offset = box["xyz".index(axis) + 3] if box else 0.0
-            offset = float(offset)
+    sheet = await _view_sheet(doc, instance)
+    if sheet is None:
+        raise ToolError("NO_SCREENSHOT: FreeCAD returned no picture of the model")
+    png, box = sheet
+    out: list[Any] = [_dump({"size_mm": box[:3] if box else None, "centre_mm": box[3:] if box else None,
+                             "views": SHEET_VIEWS}), Image(data=png, format="png")]
+    if section is not None:
+        axis = str(section.get("axis", "z")).lower()
+        if axis not in ("x", "y", "z"):
+            raise ToolError("INVALID_ARGS: section axis must be x, y or z")
+        offset = section.get("offset")
+        if offset is None:
+            offset = box["xyz".index(axis) + 3] if box else 0.0
+        offset = float(offset)
 
-            def after(items: list[dict[str, Any]], _tmp: str) -> bytes:
-                cuts = [(label, printing.section_segments(v, t, axis, offset))
-                        for label, v, t in runner.read_meshes(items)]
-                return imaging.section_image(cuts, axis, offset)
+        def after(items: list[dict[str, Any]], _tmp: str) -> bytes:
+            cuts = [(label, printing.section_segments(v, t, axis, offset))
+                    for label, v, t in runner.read_meshes(items)]
+            return imaging.section_image(cuts, axis, offset)
 
-            sec = await _on_copy(lambda path, tmp: f"_result = measure.export_meshes({path!r}, None, {tmp!r})",
-                                 doc, instance, after)
-            out.append(Image(data=sec, format="png"))
-        return out
-    finally:
-        shutil.rmtree(out_dir, ignore_errors=True)
+        sec = await _on_copy(lambda path, tmp: f"_result = measure.export_meshes({path!r}, None, {tmp!r})",
+                             doc, instance, after)
+        out.append(Image(data=sec, format="png"))
+    return out
 
 
 @mcp.tool(annotations=READ, structured_output=False)
@@ -1244,17 +1222,22 @@ async def check_all(spec: dict[str, Any] | None = None, fits: list[dict[str, Any
     if views:
         sheet = await _view_sheet(doc, instance)
         if sheet is not None:
-            out.append(Image(data=sheet, format="png"))
+            out.append(Image(data=sheet[0], format="png"))
     if cut is not None:
         out.append(Image(data=cut, format="png"))
     return out
 
 
-async def _view_sheet(doc: str | None, instance: int | None) -> bytes | None:
-    """Isometric, front, right and top of the model in one picture, the camera put back."""
+async def _view_sheet(doc: str | None, instance: int | None) -> tuple[bytes, list[float] | None] | None:
+    """Isometric, front, right and top of the model in one picture, and its box. Where the bridge cannot draw it
+    (only sketches, too many triangles) the pictures come from FreeCAD's 3D view, the camera put back."""
+    try:
+        return await _render(None, SHEET_VIEWS, (480, 360), None, doc, instance)
+    except (ToolError, ValueError, OSError, KeyError, TypeError):
+        pass
     out_dir = tempfile.mkdtemp(prefix="views-", dir=_checks_dir())
     try:
-        code = VIEWS_CODE.format(views=["Isometric", "Front", "Right", "Top"], out=out_dir, w=480, h=360)
+        code = VIEWS_CODE.format(views=SHEET_VIEWS, out=out_dir, w=480, h=360)
         res = (await _raw("run_python", {"code": code, "doc": doc, "recompute": False, "transaction": "Views"},
                           timeout_s=120, instance=instance))["result"]
         shots = []
@@ -1263,7 +1246,7 @@ async def _view_sheet(doc: str | None, instance: int | None) -> bytes | None:
                 shots.append({"label": s["label"], "png": f.read(), "camera": s["camera"]})
         box = res["box"]
         title = f"Size {box[0]} x {box[1]} x {box[2]} mm" if box else "Nothing visible"
-        return await anyio.to_thread.run_sync(lambda: imaging.view_sheet(shots, title))
+        return await anyio.to_thread.run_sync(lambda: imaging.view_sheet(shots, title)), box
     except (ToolError, OSError, KeyError, TypeError):
         return None
     finally:

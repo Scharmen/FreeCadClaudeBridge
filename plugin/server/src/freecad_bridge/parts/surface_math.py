@@ -66,22 +66,45 @@ def evaluate(poles: np.ndarray, knots: np.ndarray, u: np.ndarray, degree: int = 
     return basis(knots, degree, u) @ poles
 
 
-def _skin(rows: np.ndarray) -> dict[str, Any]:
-    """Interpolate compatible lines across, cubic where there are enough, spaced by their mean distance."""
+def _skin(rows: np.ndarray, level: tuple[bool, bool] = (False, False)) -> dict[str, Any]:
+    """Interpolate compatible lines across, cubic where there are enough, spaced by their mean distance.
+    `level` makes the first or last line run flat across y: its mirror image then continues it smoothly."""
     gaps = np.linalg.norm(np.diff(rows, axis=0), axis=2).mean(axis=1)
     params = np.r_[0.0, np.cumsum(gaps)] / max(float(gaps.sum()), 1e-12)
-    degree = min(DEGREE, len(rows) - 1)
-    inner = [float(params[i + 1:i + degree + 1].mean()) for i in range(len(rows) - degree - 1)]
+    count = len(rows) + sum(level)
+    degree = min(DEGREE, count - 1)
+    # one site per pole: the lines, and the ends again where the slope is given
+    sites = np.r_[[0.0] * level[0], params, [1.0] * level[1]]
+    inner = [float(sites[i + 1:i + degree + 1].mean()) for i in range(count - degree - 1)]
     knots = np.r_[[0.0] * (degree + 1), inner, [1.0] * (degree + 1)]
-    across = np.linalg.solve(basis(knots, degree, params), rows.reshape(len(rows), -1)).reshape(rows.shape)
+    across = np.zeros((count, *rows.shape[1:]))
+    for axis in range(3):
+        matrix, right = [basis(knots, degree, params)], [rows[:, :, axis]]
+        for wanted, end, beside, row, other in ((level[0], 0, 1, 0, 1), (level[1], -1, -2, -1, -2)):
+            if wanted:                    # x and z stay level; y keeps going at the pace of the next line
+                tie = np.zeros((1, count))
+                tie[0, end], tie[0, beside] = -1.0, 1.0
+                step = abs(knots[degree + 1] if end == 0 else 1 - knots[-degree - 2]) / degree
+                pace = (rows[other, :, axis] - rows[row, :, axis]) / max(abs(params[other] - params[row]), 1e-12)
+                matrix.append(tie)
+                right.append((pace * step if axis == 1 else np.zeros_like(pace))[None])
+        across[:, :, axis] = np.linalg.solve(np.concatenate(matrix), np.concatenate(right))
     return {"poles": np.swapaxes(across, 0, 1), "v_knots": knots, "v_degree": degree, "line_params": params}
+
+
+def _centred(line: dict[str, Any]) -> bool:
+    """A line on y = 0 that is not marked as a ridge."""
+    points = np.asarray(line["points"], float)
+    return not line.get("crease") and bool(np.abs(points[:, 1]).max() <= 1e-3 * np.ptp(points[:, 0]))
 
 
 def patches(lines: list[dict[str, Any]], poles: int = 13) -> list[dict[str, Any]]:
     """Surfaces between creases. A patch is {poles (u x v x 3), u_knots, v_knots, u_degree, v_degree, line_params}."""
     rows, knots = fit_lines([line["points"] for line in lines], poles)
-    cuts = [0, *(i for i in range(1, len(lines) - 1) if lines[i].get("crease")), len(lines) - 1]
-    return [{**_skin(rows[a:b + 1]), "u_knots": knots, "u_degree": DEGREE}
+    last = len(lines) - 1
+    cuts = [0, *(i for i in range(1, last) if lines[i].get("crease")), last]
+    return [{**_skin(rows[a:b + 1], (a == 0 and _centred(lines[0]), b == last and _centred(lines[last]))),
+             "u_knots": knots, "u_degree": DEGREE}
             for a, b in zip(cuts, cuts[1:], strict=False)]
 
 

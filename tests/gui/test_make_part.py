@@ -67,3 +67,17 @@ def test_a_wrong_request_changes_nothing():
         anyio.run(lambda: mcp_server.make_part(family="hinge", params={"knuckles": 4}, doc=DOC))
     count = call("run_python", doc=DOC, recompute=False, code=f'_result = len(App.getDocument("{DOC}").Objects)')
     assert count["result"] == 0
+
+
+def test_a_car_arrives_coloured_in_one_group_and_can_be_replaced():
+    full = anyio.run(lambda: mcp_server.make_part(family="car", params={"color": "#2050c0"}, doc=DOC))
+    out = json.loads(full[0])
+    assert out["group"] == "Car" and out["all_valid_solids"] and len(out["parts"]) > 25
+    assert len(full) == 2 and full[1].data[:4] == b"\x89PNG"
+    code = (f'd = App.getDocument("{DOC}")\n'
+            '_result = [[round(c, 2) for c in d.Body.ViewObject.ShapeColor[:3]], len(d.Car.Group), len(d.Objects)]')
+    look = call("run_python", doc=DOC, recompute=False, code=code)["result"]
+    assert look[0] == [0.13, 0.31, 0.75] and look[1] == len(out["parts"]) == look[2] - 1
+    again = tool(mcp_server.make_part, family="car", params={"style": "suv"}, replace=["Car"], preview=False)
+    after = call("run_python", doc=DOC, recompute=False, code=code)["result"]
+    assert again["group"] == "Car" and after[2] == len(again["parts"]) + 1

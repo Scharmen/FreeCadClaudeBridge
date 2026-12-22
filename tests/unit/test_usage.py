@@ -231,3 +231,35 @@ def test_compacting_shows_in_the_status_line_and_is_no_stall():
     a.on_event({"kind": "status", "status": "compacting"}, now=1)
     assert a.describe(now=61).startswith("Compacting the conversation · 1:00")
     assert a.stall(now=400, limit=120) is None
+
+
+def test_a_list_that_lags_behind_gets_the_current_models_by_their_id():
+    """Claude Code 2.1.332 still maps opus and sonnet to 5.5 but runs claude-opus-5-6 when asked for it."""
+    out = usage.with_current(MODELS)
+    values = [m["value"] for m in out]
+    assert values[0] == "default" and values[1:3] == ["claude-opus-5-6", "claude-sonnet-5-6"]
+    assert [m for m in out if m["value"] in ("default", "opus", "sonnet")] == MODELS[:3], "its own entries stay"
+    assert "claude update" in out[1]["description"]
+    assert usage.with_current(out) == out, "twice adds nothing"
+
+
+def test_a_list_that_is_current_or_newer_is_left_alone():
+    now = [{"value": "opus", "resolvedModel": "claude-opus-5-6", "displayName": "Opus 5.6"},
+           {"value": "sonnet", "resolvedModel": "claude-sonnet-6", "displayName": "Sonnet 6"},
+           {"value": "claude-fable-5-2[1m]", "resolvedModel": "claude-fable-5-2", "displayName": "Fable 5.2"},
+           {"value": "claude-haiku-4-5-20251001", "resolvedModel": "claude-haiku-4-5-20251001"},
+           {"value": "haiku", "resolvedModel": "claude-haiku-5-5", "displayName": "Haiku 5.5"}]
+    assert usage.with_current(now) == now
+    only = [{"value": "opus", "resolvedModel": "claude-opus-5-6"}]
+    assert usage.with_current(only) == only, "a family the account does not offer is not added"
+    other = [{"value": "opus", "resolvedModel": "us.anthropic.claude-opus-5-5-v1:0"}]
+    assert usage.with_current(other) == other, "other platforms name models differently"
+    assert usage.with_current([]) == []
+
+
+def test_a_model_chosen_by_id_stays_chosen_when_it_gets_an_alias():
+    now = [{"value": "default", "resolvedModel": "claude-opus-5-6"},
+           {"value": "opus", "resolvedModel": "claude-opus-5-6"}]
+    assert usage.listed_value("claude-opus-5-6", now) == "opus"
+    assert usage.listed_value("opus", now) == "opus" and usage.listed_value("gone", now) == "gone"
+    assert usage.listed_value("default", now) == "default"

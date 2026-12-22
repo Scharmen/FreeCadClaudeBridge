@@ -1,8 +1,9 @@
 """make_part's catalog: defaults, and wrong requests refused with a reason before any geometry."""
 
+import numpy as np
 import pytest
 
-from freecad_bridge.parts import catalog
+from freecad_bridge.parts import car_shape, catalog, surface_math
 
 
 def LINE(y):  # noqa: N802
@@ -95,3 +96,19 @@ def test_toy_families_have_tested_defaults_and_refuse_nonsense():
         catalog.resolve("tile_connector", {"waist": 17.0})
     with pytest.raises(ValueError, match="gap"):
         catalog.resolve("tile_connector", {"gap": 1.0})
+
+
+@pytest.mark.parametrize("params,says", [
+    ({"style": "truck"}, "sports, sedan, suv"), ({"length": 40}, "60 mm"), ({"color": "red"}, "#c8102e"),
+    ({"spokes": 2}, "spokes"), ({"width": 200}, "not shaped like a car"), ({"wheel_d": 40}, "do not fit")])
+def test_a_car_that_cannot_work_is_refused_with_the_reason(params, says):
+    with pytest.raises(ValueError, match=says):
+        catalog.resolve("car", params)
+
+
+@pytest.mark.parametrize("style", ["sports", "sedan", "suv"])
+def test_the_roof_of_a_car_does_not_sag_along_the_middle(style):
+    p = catalog.resolve("car", {"style": style})
+    top = surface_math.patches(car_shape.lines(p)["cabin"], 9)[0]
+    z = surface_math.evaluate_surface(top, np.linspace(0.05, 0.95, 30), np.linspace(0, 1, 40))[:, :, 2]
+    assert (z.max(axis=1) - z[:, 0]).max() < 0.05

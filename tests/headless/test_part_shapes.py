@@ -10,6 +10,7 @@ import pytest
 from design import score
 
 from freecad_bridge import installer
+from freecad_bridge.parts import catalog
 
 TARGET = os.environ.get("FREECAD_TARGET")
 pytestmark = pytest.mark.skipif(not TARGET, reason="FREECAD_TARGET not set")
@@ -182,3 +183,24 @@ def test_the_default_faired_body_builds_and_reports_its_fit(cmd, tmp_path):
     made = score.run_freecad(code, cmd)[0]
     assert made["valid"] and made["solids"] == 1 and made["max_distance_to_points_mm"] < 3
     assert abs(made["size_mm"][0] - 200) < 1 and abs(made["size_mm"][1] - 80) < 8
+
+
+@pytest.mark.parametrize("style,length", [("sports", 120.0), ("sedan", 200.0), ("suv", 80.0)])
+def test_a_car_is_sound_solids_that_clear_each_other(cmd, style, length):
+    p = catalog.resolve("car", {"style": style, "length": length})
+    r = score.run_freecad(HEAD + f"p = {p!r}\n"
+                          "made = b.build('car', p, {}, {})\n"
+                          "names, hits = list(made), []\n"
+                          "for i, n in enumerate(names):\n"
+                          "    for m in names[i + 1:]:\n"
+                          "        if made[n].BoundBox.intersect(made[m].BoundBox):\n"
+                          "            if made[n].common(made[m]).Volume > 0.01:\n"
+                          "                hits.append((n, m))\n"
+                          "turn = min(made['TyreFR'].distToShape(made['Body'])[0],"
+                          " made['TyreRL'].distToShape(made['Body'])[0])\n"
+                          "_result = {'bad': [n for n, s in made.items() if not s.isValid() or len(s.Solids) != 1],\n"
+                          "           'hits': hits, 'turn': turn, 'names': names,\n"
+                          "           'ground': made['TyreFR'].optimalBoundingBox(True, False).ZMin}\n", cmd)
+    assert not r["bad"] and not r["hits"], r
+    assert r["turn"] > 0.4 and abs(r["ground"]) < 0.1, "the wheels turn freely and stand on z = 0"
+    assert {"Grille", "Diffuser", "HeadlampL", "TaillampR", "Windscreen", "AxleF"} <= set(r["names"])

@@ -2,6 +2,8 @@
 
 A body is judged by its reflections. Hand-typed tables of sections, each interpolated exactly, copy every small error into the surface: ripples no added detail can hide. Build the big shapes from a few fair lines, check them, and only then add detail.
 
+**Any car that is not a replica starts with `make_part(family="car")`** (`style` sports, sedan or suv, `length`, `color`, `spokes`): body and cabin with round arches and seams, flush glass, lamps, honeycomb grille, finned diffuser, mirrors, exhausts, wheels on axles, each part a solid in its colour. Then change what the request asks for: move the group, recolour, add a wing, a roof rack, a stripe, a number plate. Do not build arches, windows or lamps by hand. For a replica of a real car, build your own body as below and look at the family for how the details are made.
+
 ## Order of work
 
 1. **Read the feature lines from the pictures:** centre line, hood edge, shoulder, waist, sill. Six to ten lines are enough. Do not start with detail.
@@ -24,9 +26,28 @@ A body is judged by its reflections. Hand-typed tables of sections, each interpo
 - **Separate bodies for shapes that meet in a hard line.** Hood and cabin are two bodies, fused: the cowl stays a crisp edge. One skin over hood, screen and roof melts into a soft blob.
 - **`crease` only where the real object has an edge** (shoulder line, hood edge, sill). Everything else stays smooth between lines.
 - **`poles`: 9 to 14 for a whole car.** More poles follow the errors in your points again. `max_distance_to_points_mm` in the answer says how far the surface stayed from them. If a real feature is missed, add a point there rather than poles everywhere.
+- **The body runs level across the centre line,** so the two halves meet without a ridge. Mark the first line `crease` where the real car has a ridge along the middle. For a wide flat roof add a line between the centre and the roof rail (at about half the way, 1 to 2 % lower): without it the surface can sag along the middle.
 - **Points get denser where the shape turns fast,** at nose and tail. The knots follow them.
 - **The ends are flat caps.** Let the lines close in towards them (the section gets small), and let a grille or bumper cover the cap.
 - **Every line needs the same start and end x,** and x must keep rising. Different lines may have different points in between.
+
+## Flush detail
+
+Glass, lamps, badges and seams that follow a curved body are cut out of the body itself. Extrude the outline to a prism, take the body inside it, and remove what a copy of the body moved inwards by the thickness still covers. What is left is a layer of the skin; cut it from the body and it sits in its own pocket:
+
+```python
+import Part
+body = Part.makeSphere(40)
+outline = [Vector(-12, 0, 5), Vector(12, 0, 5), Vector(9, 0, 18), Vector(-9, 0, 18)]
+prism = Part.Face(Part.makePolygon(outline + outline[:1])).extrude(Vector(0, 60, 0))
+moved = body.copy()
+moved.translate(Vector(0, -1.2, 0))
+pane = max(body.common(prism).cut(moved).Solids, key=lambda s: s.Volume)
+body = body.cut(pane)
+assert pane.isValid() and body.isValid() and pane.common(body).Volume < 0.01
+```
+
+A narrow ring as the outline and a small depth gives a panel seam the same way.
 
 ## Pitfalls
 

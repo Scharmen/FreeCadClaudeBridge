@@ -6,7 +6,10 @@ that a wrong request fails before any geometry is computed.
 
 from __future__ import annotations
 
+import re
 from typing import Any
+
+from . import car_shape
 
 ISO_METRIC = {  # size: pitch, head across flats, head height, nut height (ISO 4017, ISO 4032)
     "M3": (0.5, 5.5, 2.0, 2.4), "M4": (0.7, 7.0, 2.8, 3.2), "M5": (0.8, 8.0, 3.5, 4.7), "M6": (1.0, 10.0, 4.0, 5.2),
@@ -40,6 +43,14 @@ FAMILIES: dict[str, dict[str, Any]] = {
                       "diameter of the neck under an external thread (0: the thread's minor diameter).",
                "params": {"major": 32.0, "pitch": 3.0, "length": 9.0, "kind": "external", "core": 0.0,
                           "clearance": 0.3}},
+    "car": {"doc": "A complete toy or model car, nose at x = 0, wheels on z = 0: a smooth body with cabin, round wheel "
+                   "arches, door and hood seams, mirrors; flush windows, headlamps, tail lamps, honeycomb grille, "
+                   "finned diffuser, exhausts, spoked wheels with treaded tyres turning on two axles. Every part is "
+                   "its own solid in its print colour. style sports, sedan or suv; 0 = in proportion to the length. "
+                   "Start here for any car, then change or add what the request or the photo shows; a replica of a "
+                   "real car needs its own faired_body.",
+            "params": {"length": 120.0, "width": 0.0, "height": 0.0, "style": "sports", "wheel_d": 0.0,
+                       "wheel_w": 0.0, "spokes": 5, "color": "#c8102e"}},
     "wheel": {"doc": "Car or model wheel on the y axis at the origin: a tyre with rounded shoulders and tread grooves, "
                      "a spoked rim with a hub and an axle bore; disc > 0 adds a brake disc and a caliper on the inner "
                      "side (brake_side -y or +y: the side the car is on). Parts Tyre, Rim (Disc, "
@@ -86,7 +97,8 @@ FAMILIES: dict[str, dict[str, Any]] = {
     "faired_body": {"doc": "Smooth closed body (car, boat, fairing) from feature lines running front to rear. Each "
                            "line: {points: [[x, y, z], ...], crease: true for a sharp edge}, x rising, all lines from "
                            "the same start x to the same end x. Give one side (y >= 0), mirrored across y=0: order the "
-                           "lines around the half section, from the top centre line to the bottom centre line.",
+                           "lines around the half section, from the top centre line to the bottom centre line. The "
+                           "body runs level across the centre; crease on the first line gives it a ridge.",
                     "params": {"lines": [{"points": pts, "crease": i == 2} for i, pts in enumerate(POD)],
                                "poles": 13, "name": "Body"}},
 }
@@ -148,6 +160,8 @@ def _validate(family: str, p: dict[str, Any]) -> None:
                              "eat the core (major must be at least 4 × pitch)")
         if p["core"] and p["core"] >= p["major"]:
             raise ValueError("core must be smaller than major")
+    if family == "car":
+        _validate_car(p)
     if family == "wheel":
         if p["brake_side"] not in ("-y", "+y"):
             raise ValueError("brake_side must be -y or +y")
@@ -187,6 +201,24 @@ def _validate(family: str, p: dict[str, Any]) -> None:
             raise ValueError("the key is too small to print: height from 2 mm, length from 12 mm")
     if family == "knob" and p["shaft"] + 4 >= p["diameter"]:
         raise ValueError("the knob needs at least 2 mm of wall around the shaft")
+
+
+def _validate_car(p: dict[str, Any]) -> None:
+    if p["style"] not in car_shape.STYLES:
+        raise ValueError(f"style must be {', '.join(car_shape.STYLES)}")
+    if p["length"] < 60:
+        raise ValueError("a car needs a length of at least 60 mm; smaller, its lamps and spokes cannot be printed")
+    if not re.fullmatch(r"#[0-9a-fA-F]{6}", p["color"]):
+        raise ValueError("color must look like #c8102e")
+    if not 3 <= p["spokes"] <= 12:
+        raise ValueError("a car's rims have 3 to 12 spokes")
+    s = car_shape.sizes(p)
+    if not .3 <= s["width"] / s["length"] <= .6 or not .2 <= s["height"] / s["length"] <= .5:
+        raise ValueError(f"{s['length']:g} x {s['width']:g} x {s['height']:g} mm is not shaped like a car: width "
+                         "0.3 to 0.6 and height 0.2 to 0.5 of the length")
+    if not .35 <= s["wheel_d"] / s["height"] <= .62 or not .1 <= s["wheel_w"] / s["width"] <= .26:
+        raise ValueError("the wheels do not fit under the body: wheel_d 0.35 to 0.62 of the height, wheel_w 0.1 to "
+                         "0.26 of the width")
 
 
 def _validate_lines(p: dict[str, Any]) -> None:

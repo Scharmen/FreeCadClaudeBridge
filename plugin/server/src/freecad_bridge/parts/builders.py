@@ -15,6 +15,7 @@ import numpy as np
 import Part
 
 sys.path.insert(0, str(Path(__file__).parent))     # this file is loaded by its path, away from its package
+import car as car_family  # noqa: E402
 import surface_math  # noqa: E402
 
 V = App.Vector
@@ -286,6 +287,7 @@ def wheel(p: dict[str, Any]) -> dict[str, Any]:
         spokes = bar if spokes is None else spokes.fuse(bar)
     windows = inner.cut(spokes) if spokes is not None else inner
     the_rim = disc_rim.cut(windows).cut(Part.makeCylinder(p["bore"] / 2, rw + 2, V(0, -rw / 2 - 1, 0), y_axis))
+    tyre = tyre.cut(Part.makeCylinder(rim / 2, rw, V(0, -rw / 2, 0), y_axis))      # a seat, not an overlap
     out = {"Tyre": tyre.removeSplitter(), "Rim": the_rim.removeSplitter()}
     if p["disc"] > 0:
         y0 = -rw / 2 - 2.5
@@ -615,6 +617,8 @@ def build(family: str, p: dict[str, Any], iso: dict[str, Any], strain: dict[str,
         return snap_box(p, strain)
     if family == "faired_body":
         return faired_body(p)
+    if family == "car":
+        return car_family.car(p, sys.modules[__name__])
     if family == "thread":
         return thread(p)
     if family in ("wheel", "lamp", "pattern"):
@@ -634,5 +638,6 @@ def export(family: str, p: dict[str, Any], iso: dict[str, Any], strain: dict[str
                      "size_mm": [round(bb.XLength, 2), round(bb.YLength, 2), round(bb.ZLength, 2)],
                      "volume_mm3": round(shape.Volume, 1),
                      **({"max_distance_to_points_mm": round(fit_error(shape, p["lines"]), 2)}
-                        if family == "faired_body" else {})})
+                        if family == "faired_body" else {}),
+                     **({"color": car_family.colour(name, p)} if family == "car" else {})})
     return made
