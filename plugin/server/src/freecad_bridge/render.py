@@ -18,7 +18,7 @@ import numpy as np
 from PIL import Image
 
 SQUARE = 1 << 21                       # pixels tested at once
-MAX_TRIANGLES = 1_500_000
+MAX_TRIANGLES = 1_000_000
 VIEWS = {  # name: the direction towards the viewer, what is up
     "Isometric": ((1.0, -1.0, 0.8), (0, 0, 1)), "Isometric rear": ((-1.0, 1.0, 0.8), (0, 0, 1)),
     "Front": ((0, -1, 0), (0, 0, 1)), "Rear": ((0, 1, 0), (0, 0, 1)), "Right": ((1, 0, 0), (0, 0, 1)),
@@ -63,7 +63,8 @@ for _o in ([doc.getObject(_n) for _n in _wanted] if _wanted else doc.Objects):
         _box.add(_b)
 _items = []
 _fine = max(0.005, min(1.0, _box.DiagonalLength / 1600.0)) if _box else 0.1
-if sum(_s.CountFacets for _o, _m, _s in _things if _m) > {limit}:
+_count = sum(_s.CountFacets for _o, _m, _s in _things if _m)
+if _count > {limit}:
     raise ValueError("too many triangles")
 for _k, (_o, _mesh, _s) in enumerate(_things):
     _vo = getattr(_o.getLinkedObject(True) if hasattr(_o, "getLinkedObject") else _o, "ViewObject", None)
@@ -74,6 +75,9 @@ for _k, (_o, _mesh, _s) in enumerate(_things):
     else:
         _s.tessellate(_fine)
         _chunks = [_f.tessellate(_fine) for _f in _s.Faces] if len(_s.Faces) <= 6000 else [_s.tessellate(_fine)]
+    _count += 0 if _mesh else sum(len(_t) for _v, _t in _chunks)
+    if _count > {limit}:                   # stop here: meshing the rest would only keep FreeCAD busy
+        raise ValueError("too many triangles")
     if len(_cols) != len(_chunks):
         _cols = _cols[:1] * len(_chunks)
     _pts, _tri, _sizes, _at = _array("d"), _array("i"), [], 0
