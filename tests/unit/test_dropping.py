@@ -30,7 +30,7 @@ def test_reference_lines():
 def _files(tmp_path):
     (tmp_path / "pic.png").write_bytes(b"\x89PNGdata")
     (tmp_path / "sheet.pdf").write_bytes(b"%PDF-1.4 data")
-    (tmp_path / "dims.csv").write_text("name;mm\nwidth;73\n", encoding="utf-8")
+    (tmp_path / "dims.csv").write_bytes(b"name;mm\nwidth;73\n")
     (tmp_path / "part.step").write_text("ISO-10303-21;")
     (tmp_path / "blob.bin").write_bytes(b"\x00\x01\x02\xff")
     (tmp_path / "long.txt").write_text("x" * (dropping.MAX_TEXT_BYTES + 1))
