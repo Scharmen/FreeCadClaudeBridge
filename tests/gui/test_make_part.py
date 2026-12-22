@@ -76,6 +76,8 @@ def test_a_car_arrives_coloured_in_one_group_and_can_be_replaced():
     assert len(full) == 2 and full[1].data[:4] == b"\x89PNG"
     code = (f'd = App.getDocument("{DOC}")\n'
             '_result = [[round(c, 2) for c in d.Body.ViewObject.ShapeColor[:3]], len(d.Car.Group), len(d.Objects)]')
+    png, box = anyio.run(lambda: mcp_server._render(None, ["Front"], (200, 150), None, DOC, None))
+    assert png[:4] == b"\x89PNG" and box[0] == pytest.approx(120, abs=1.5), "the bridge draws it, no fallback"
     look = call("run_python", doc=DOC, recompute=False, code=code)["result"]
     assert look[0] == [0.13, 0.31, 0.75] and look[1] == len(out["parts"]) == look[2] - 1
     again = tool(mcp_server.make_part, family="car", params={"style": "suv"}, replace=["Car"], preview=False)

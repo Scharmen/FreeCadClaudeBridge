@@ -801,14 +801,15 @@ async def _render(names: list[str] | None, views: list[str], size: tuple[int, in
     out_dir = tempfile.mkdtemp(prefix="render-", dir=_checks_dir())
     try:
         code = render.EXPORT_CODE.format(names=names, out=out_dir, limit=render.MAX_TRIANGLES)
-        res = (await _raw("run_python", {"code": code, "doc": doc, "recompute": False, "transaction": "Views"},
-                          timeout_s=120, instance=instance))["result"]
+        await _raw("run_python", {"code": code, "doc": doc, "recompute": False, "transaction": "Views"},
+                   timeout_s=120, instance=instance)
 
         def work() -> tuple[bytes, list[float]]:
-            scene = render.load(res["items"])
+            scene = render.read(out_dir)
             box = render.extent(scene)
             shots = render.draw_views(scene, views, size)
-            return imaging.view_sheet(shots, title or f"Size {box[0]} x {box[1]} x {box[2]} mm"), box
+            return imaging.view_sheet(shots, title or f"Size {box[0]} x {box[1]} x {box[2]} mm",
+                                      3 if len(views) > 4 else 2), box
 
         return await anyio.to_thread.run_sync(work)
     finally:
@@ -1079,7 +1080,8 @@ async def flex_test(params: list[str] | None = None, factors: list[float] | None
         raise ToolError(str(e)) from e
 
 
-SHEET_VIEWS = ["Isometric", "Front", "Right", "Top"]
+SHEET_VIEWS = ["Isometric", "Front", "Right", "Isometric rear", "Left", "Top"]      # every side but the underside
+VIEWPORT_VIEWS = [v for v in SHEET_VIEWS if v != "Isometric rear"]       # FreeCAD's view has no command for that one
 VIEWS_CODE = """
 import os as _os, time as _time
 _g = Gui.getDocument(doc.Name)
@@ -1127,8 +1129,8 @@ _result = {{"shots": _shots, "box": [round(x, 2) for x in _nums] if _nums else N
 @mcp.tool(annotations=READ, structured_output=False)
 async def inspect_views(section: dict[str, Any] | None = None, doc: str | None = None,
                         instance: int | None = None) -> list[Any]:
-    """Look at the whole model in one image: isometric, front, right and top, each with the axes and a
-    scale bar, plus the overall size, lit so that recesses and dark parts show. section={"axis": "x"|"y"|"z", "offset":
+    """Look at the whole model in one image: isometric from both sides, front, right, left, top, with the axes and a
+    scale bar, plus the overall size. section={"axis": "x"|"y"|"z", "offset":
     mm (default: the middle)} adds a cross-section with filled material, to see inside: wall
     thickness, cavities, seats, threads. For sizes and positions trust check_design, not the picture."""
     from .checks import printing, runner
@@ -1229,7 +1231,7 @@ async def check_all(spec: dict[str, Any] | None = None, fits: list[dict[str, Any
 
 
 async def _view_sheet(doc: str | None, instance: int | None) -> tuple[bytes, list[float] | None] | None:
-    """Isometric, front, right and top of the model in one picture, and its box. Where the bridge cannot draw it
+    """The model from six sides in one picture, and its box. Where the bridge cannot draw it
     (only sketches, too many triangles) the pictures come from FreeCAD's 3D view, the camera put back."""
     try:
         return await _render(None, SHEET_VIEWS, (480, 360), None, doc, instance)
@@ -1237,7 +1239,7 @@ async def _view_sheet(doc: str | None, instance: int | None) -> tuple[bytes, lis
         pass
     out_dir = tempfile.mkdtemp(prefix="views-", dir=_checks_dir())
     try:
-        code = VIEWS_CODE.format(views=SHEET_VIEWS, out=out_dir, w=480, h=360)
+        code = VIEWS_CODE.format(views=VIEWPORT_VIEWS, out=out_dir, w=480, h=360)
         res = (await _raw("run_python", {"code": code, "doc": doc, "recompute": False, "transaction": "Views"},
                           timeout_s=120, instance=instance))["result"]
         shots = []

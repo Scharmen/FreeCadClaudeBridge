@@ -110,7 +110,7 @@ def test_inspect_views_gives_a_sheet_and_puts_the_camera_back():
                recompute=False)["result"]
     out = anyio.run(lambda: mcp_server.inspect_views(doc=DOC, section={"axis": "x", "offset": 100}))
     info = json.loads(out[0])
-    assert info["size_mm"][0] > 300 and len(info["views"]) == 4 and len(out) == 3
+    assert info["size_mm"][0] > 300 and len(info["views"]) == 6 and len(out) == 3
     now = call("run_python", code=f'_result = Gui.getDocument("{DOC}").ActiveView.getCamera()', doc=DOC,
                recompute=False)["result"]
     pose = [[float(x) for x in ln.split()[1:]] for text in (cam, now) for ln in text.splitlines()

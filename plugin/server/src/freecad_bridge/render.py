@@ -8,6 +8,7 @@ colours are lifted a little and creases get a line. The user's camera and select
 from __future__ import annotations
 
 import io
+import json
 import math
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -26,7 +27,7 @@ VIEWS = {  # name: the direction towards the viewer, what is up
 
 # Runs in FreeCAD: writes the triangles of the wanted (or all visible) objects as raw numbers.
 EXPORT_CODE = """
-import os as _os
+import json as _json, os as _os
 from array import array as _array
 _wanted = {names!r}
 _containers = ("App::Part", "Assembly::AssemblyObject", "App::DocumentObjectGroup")
@@ -88,7 +89,9 @@ for _k, (_o, _mesh, _s) in enumerate(_things):
         _tri.tofile(_fh)
     _items.append({{"base": _base, "sizes": _sizes, "colors": [[float(_c) for _c in _q] for _q in _cols],
                    "transparency": float(getattr(_vo, "Transparency", 0) or 0) / 100.0, "smooth": _mesh}})
-_result = {{"items": _items}}
+with open(_os.path.join({out!r}, "items.json"), "w") as _fh:      # a result would be cut after 50 faces
+    _json.dump(_items, _fh)
+_result = len(_items)
 """
 
 
@@ -112,8 +115,13 @@ def corner_normals(verts: np.ndarray, tris: np.ndarray, crease_deg: float | None
     return np.where(sharp[..., None], flat, smooth)
 
 
+def read(folder: str) -> dict[str, np.ndarray]:
+    """The scene EXPORT_CODE wrote into a folder."""
+    return load(json.loads((Path(folder) / "items.json").read_text(encoding="utf-8")))
+
+
 def load(items: list[dict[str, Any]]) -> dict[str, np.ndarray]:
-    """What EXPORT_CODE wrote, as one scene: corners, normals, colour and transparency per triangle."""
+    """The parts as one scene: corners, normals, colour and transparency per triangle."""
     points, normals, colors, clear, part = [], [], [], [], []
     for n, it in enumerate(items):
         verts = np.fromfile(Path(it["base"] + ".pts"), dtype="<f8").reshape(-1, 3)
