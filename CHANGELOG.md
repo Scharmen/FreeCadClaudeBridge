@@ -27,6 +27,8 @@
 - `faired_body` no longer leaves a ridge along the middle: the mirrored half now meets the other one level. `crease` on the first line keeps a ridge where the real shape has one.
 - `make_part` family `wheel`: the rim has its seat in the tyre; the two used to overlap by 150 mm³ on an 18 mm wheel.
 - Current Claude models: when the installed Claude Code still maps Opus and Sonnet to an older version, the panel's list also offers the current ones (Opus 5.6, Sonnet 5.6, Haiku 5.5, Fable 5.2) by their ID; `claude update` brings the short names up to date.
+- A zero-size arc no longer takes FreeCAD down. `Part.Arc` with three identical points makes OpenCASCADE read memory it never set, and FreeCAD ended in a segmentation fault or an abort with all open work (seen in a benchmark: a rounded edge whose radius had shrunk to 0). `run_python` now answers with an error that names the point, and Claude leaves the arc out. FreeCAD's own `Part` module is unchanged outside of the call.
+- CI: failed tests show up as annotations, readable without a GitHub login.
 
 ## 1.21.1 – a smoother chat panel (2026-11-08)
 

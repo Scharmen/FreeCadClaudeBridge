@@ -162,3 +162,36 @@ def test_code_closing_its_own_document():
     assert other not in [d["name"] for d in call("status")["documents"]]
     assert r["changes"]["deleted"] == [] and r["errors"] == []
     call("document", action="activate", name=DOC)
+
+
+def test_a_zero_size_arc_is_an_error_not_a_crash():
+    """Three identical points crash FreeCAD in OpenCASCADE, by chance: many tries, then it must still be there."""
+    out = py("""
+import Part as P
+from Part import Arc
+said = set()
+for i in range(200):
+    p = Vector(i % 7, 0, i % 3)
+    for make in (Part.Arc, P.ArcOfCircle, Arc):
+        try:
+            make(p, Vector(p), Vector(p))
+        except ValueError as e:
+            said.add("same" in str(e))
+edge = Part.Arc(Vector(5, 0, 0), Vector(0, 5, 0), Vector(-5, 0, 0)).toShape()
+half = Part.ArcOfCircle(Part.Circle(Vector(), Vector(0, 0, 1), 5), 0, 1)
+sketch = doc.addObject("Sketcher::SketchObject", "Sketch")
+sketch.addGeometry(half)
+_result = [sorted(said), round(edge.Length, 3), isinstance(sketch.Geometry[0], Part.ArcOfCircle),
+           type(sketch.Geometry[0]) == Part.ArcOfCircle]
+""")["result"]
+    assert out == [[True], 15.708, True, True]
+    with pytest.raises(client.BridgeError, match="all three points are the same"):
+        py("p = Vector(7, 0, 0)\nPart.Arc(p, p, p)")
+    assert call("status")["connected"]
+    assert py("import Part\n_result = type(Part.Arc).__name__", recompute=False)["result"] == "_Guarded"
+    outside = "import Part, __main__\nfrom claudebridge.bridge import guards\n" \
+              "from PySide import QtCore\n" \
+              "QtCore.QTimer.singleShot(0, lambda: setattr(__main__, 'arc_type', type(Part.Arc).__name__))"
+    py(outside, recompute=False)
+    time.sleep(0.5)
+    assert py("import __main__\n_result = __main__.arc_type", recompute=False)["result"] == "type"

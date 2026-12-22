@@ -213,7 +213,7 @@ def run_python(args: dict[str, Any], ex: Any) -> dict[str, Any]:
     code = args.get("code")
     if not isinstance(code, str) or not code.strip():
         raise OpError(protocol.INVALID_ARGS, "code is empty")
-    from . import hints
+    from . import guards, hints
 
     refused = hints.unstoppable(code)
     if refused:
@@ -245,9 +245,12 @@ def run_python(args: dict[str, Any], ex: Any) -> dict[str, Any]:
     watch = _watch_stuck(code)
     try:
         with redirect_stdout(out), redirect_stderr(err):
+            import Part as part_module
+
             sys.settrace(_tracer(deadline, filename))
             try:
-                exec(compile(code, filename, "exec"), ns)
+                with guards.crash_guards(part_module):
+                    exec(compile(code, filename, "exec"), ns)
             finally:
                 sys.settrace(previous_trace)
             if args.get("recompute", True):
