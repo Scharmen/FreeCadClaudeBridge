@@ -963,6 +963,8 @@ class ChatPanel(SidebarMixin, ApprovalsMixin, AttachmentsMixin, UpdatesMixin, Si
             return
         dt = time.time() - self.turn_started
         self.in_turn = []
+        if not ev.get("is_error"):
+            self.unsent = []                       # signed in elsewhere and asked again: do not send it twice
         self.activity.stop()
         self._busy(False)
         active = self.store.active(self.current_key)

@@ -43,7 +43,8 @@ if sys.argv[1:3] == ["auth", "login"]:
 for line in sys.stdin:
     msg = json.loads(line)
     if msg["type"] == "user" and os.path.exists(LOGIN):
-        text = "Not logged in \u00b7 Please run /login"
+        text = ("Failed to authenticate: this login reached its time limit and cannot be renewed. "
+                "Run `claude auth login` to sign in again")
         say(type="system", subtype="init", session_id={fresh!r}, tools=[], mcp_servers=[], model="fake")
         say(type="assistant", error="authentication_failed",
             message=dict(role="assistant", content=[dict(type="text", text=text)]))
@@ -176,12 +177,14 @@ def test_a_lost_login_opens_a_popup_and_the_message_is_sent_afterwards(panel):
     py(PANEL + "p.send('make the roof flatter')")
     assert wait_for("p.signin is not None and p.signin.isVisible() and not p._working()")
     text = py(PANEL + "_result = p.transcript()")
-    assert "Please run /login" not in text and "kept" in text
+    assert "Failed to authenticate" not in text and "claude auth login" not in text and "kept" in text
+    assert "1." in py(PANEL + "_result = p.signin.steps.text()")
     assert not panel.exists()
     py(PANEL + "p.signin.start()")
     assert wait_for("p.signin.link")
     py(PANEL + "p.signin.code.setText('wrong')\np.signin.send_code()")
     assert wait_for("p.signin.start_btn.isEnabled() and 'Invalid code' in p.signin.state.text()")
+    assert "copy" in py(PANEL + "_result = p.signin.state.text()"), "a way on when the window does not work"
     py(PANEL + "p.signin.start()")
     assert wait_for("p.signin.link")
     py(PANEL + "p.signin.code.setText('good-code')\np.signin.send_code()")
@@ -189,6 +192,18 @@ def test_a_lost_login_opens_a_popup_and_the_message_is_sent_afterwards(panel):
     assert not login.exists() and py(PANEL + "_result = p.signin is None")
     messages = sent(panel)
     assert len(messages) == 1 and "make the roof flatter" in messages[0]
+
+
+def test_a_kept_message_is_not_sent_twice_after_a_login_elsewhere(panel):
+    login = panel.with_name(panel.name + ".loggedout")
+    login.write_text("")
+    py(PANEL + "p.send('make the roof flatter')")
+    assert wait_for("p.signin is not None and len(p.unsent) == 1 and not p._working()")
+    py(PANEL + "p.signin.reject()")
+    login.unlink()                                 # `claude auth login` in a terminal
+    py(PANEL + "p.send('make the roof flatter')")
+    assert wait_for("'On it again.' in p.transcript() and not p._working()")
+    assert py(PANEL + "_result = len(p.unsent)") == 0 and len(sent(panel)) == 1
 
 
 def test_a_refused_model_check_opens_the_popup_once(panel):

@@ -14,6 +14,9 @@ from claudebridge.panel import stream  # noqa: E402
     {"kind": "control_response", "ok": False, "error": "Unable to validate model: OAuth refresh token is no longer "
                                                        "valid; run /login to re-authenticate"},
     {"kind": "result", "is_error": True, "text": "Not logged in · Please run /login", "errors": []},
+    {"kind": "result", "is_error": True, "text": "Failed to authenticate: this login reached its time limit and cannot "
+                                                 "be renewed. Run `claude auth login` to sign in again, or use "
+                                                 "`claude setup-token`", "errors": []},
     {"kind": "result", "is_error": True, "text": "", "errors": ["OAuth token has expired"]},
     {"kind": "result", "is_error": True, "text": "Invalid API key · Fix external API key", "errors": []},
     {"kind": "result", "is_error": True, "text": 'API Error: 401 {"type":"error","error":{"type":'
@@ -40,6 +43,16 @@ def test_the_login_answer_is_not_shown_as_words_of_claude():
     line = (b'{"type":"assistant","error":"authentication_failed","message":{"role":"assistant","content":'
             b'[{"type":"text","text":"Not logged in \xc2\xb7 Please run /login"}]}}\n')
     assert parser.feed(line) == []
+
+
+def test_claude_codes_own_mark_counts_whatever_the_words_are():
+    parser = stream.StreamParser()
+    failed = (b'{"type":"assistant","error":"authentication_failed","message":{"role":"assistant","content":'
+              b'[{"type":"text","text":"Some new wording"}]}}\n')
+    result = b'{"type":"result","subtype":"success","is_error":true,"result":"Some new wording"}\n'
+    assert parser.feed(failed) == []
+    assert stream.sign_in_needed(parser.feed(result)[0])
+    assert not stream.sign_in_needed(parser.feed(result)[0]), "the mark counts for its own turn only"
 
 
 def test_the_sign_in_page_is_found_in_the_output():

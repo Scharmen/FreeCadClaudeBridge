@@ -69,6 +69,7 @@ class TurnTracker:
 class StreamParser:
     def __init__(self) -> None:
         self._buf = b""
+        self._no_login = False                    # the running turn failed for lack of a login
         self._deltas_in_message = False
         self._message: str | None = None
         self._model: str | None = None
@@ -121,7 +122,8 @@ class StreamParser:
             return _tool_results(ev)
         if t == "result":
             denials = ev.get("permission_denials") or []
-            return [{"kind": "result", "is_error": bool(ev.get("is_error")),
+            no_login, self._no_login = self._no_login, False
+            return [{"kind": "result", **({"no_login": True} if no_login else {}), "is_error": bool(ev.get("is_error")),
                      "text": ev.get("result") or "", "errors": [str(e) for e in ev.get("errors") or []],
                      "session_id": ev.get("session_id"),
                      "cost_usd": ev.get("total_cost_usd"), "subtype": sub,
@@ -162,6 +164,7 @@ class StreamParser:
     def _assistant(self, ev: dict[str, Any]) -> list[dict[str, Any]]:
         out: list[dict[str, Any]] = []
         if str(ev.get("error") or "").startswith("authentication"):
+            self._no_login = True
             return out                            # "Please run /login" is no answer of Claude; the result says it too
         for block in (ev.get("message") or {}).get("content") or []:
             bt = block.get("type")
@@ -341,12 +344,15 @@ PERMISSION_MODES = ["default", "acceptEdits", "plan", "auto", "bypassPermissions
 
 
 _NO_LOGIN = re.compile(r"not logged in|/login\b|oauth (refresh |access )?token|invalid api key|"
-                       r"authentication_(error|failed)|re-?authenticate", re.I)
+                       r"authentication_(error|failed)|re-?authenticate|failed to authenticate|claude auth login|"
+                       r"setup-token", re.I)
 
 
 def sign_in_needed(ev: dict[str, Any]) -> bool:
     """Claude Code has no valid login: a turn failed for it, or a request such as a model change was refused."""
     if ev.get("kind") == "result" and ev.get("is_error"):
+        if ev.get("no_login"):                    # Claude Code's own mark; its words change between versions
+            return True
         return bool(_NO_LOGIN.search(" ".join([str(ev.get("text") or ""), *(ev.get("errors") or [])])))
     return bool(ev.get("kind") == "control_response" and not ev.get("ok")
                 and _NO_LOGIN.search(str(ev.get("error") or "")))

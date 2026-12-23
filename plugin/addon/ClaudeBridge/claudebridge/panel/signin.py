@@ -8,7 +8,10 @@ is kept and sent afterwards.
 
 from __future__ import annotations
 
+import html
 import os
+import shlex
+import sys
 from typing import Any
 
 import FreeCADGui as Gui
@@ -44,9 +47,16 @@ class SignInDialog(QtWidgets.QDialog):
         text = QtWidgets.QLabel(
             ("Enter a new key, or sign in with your Claude subscription in the browser."
              if api_key and expired else
-             "Sign in with your browser, then the chat goes on here.") + kept)
+             "Claude logs you out after a while; this is normal and nothing is lost." if expired else
+             "Use the Claude account that has your subscription.") + kept)
         text.setWordWrap(True)
         lay.addWidget(text)
+        self.steps = QtWidgets.QLabel()
+        self.steps.setWordWrap(True)
+        self.steps.setTextFormat(QtCore.Qt.RichText)
+        self.waiting = waiting
+        lay.addWidget(self.steps)
+        self._step(1)
 
         self.code_row = QtWidgets.QWidget()
         row = QtWidgets.QHBoxLayout(self.code_row)
@@ -65,7 +75,7 @@ class SignInDialog(QtWidgets.QDialog):
         self.state = QtWidgets.QLabel("")
         self.state.setWordWrap(True)
         self.state.setOpenExternalLinks(False)
-        self.state.linkActivated.connect(lambda _url: self.open_page())
+        self.state.linkActivated.connect(self._link)
         lay.addWidget(self.state)
         lay.addWidget(self.code_row)
         buttons = QtWidgets.QHBoxLayout()
@@ -87,6 +97,37 @@ class SignInDialog(QtWidgets.QDialog):
         buttons.addWidget(self.start_btn)
         lay.addLayout(buttons)
         self.start_btn.setFocus()
+
+    def _step(self, now: int) -> None:
+        """What to do, with the current step in bold and the finished ones ticked."""
+        after = "your message is sent" if self.waiting else "you can go on"
+        rows = []
+        for n, text in enumerate(("Click <i>Sign in with browser</i>. Your browser opens Claude's page.",
+                                  "Log in there and click <i>Authorize</i>.",
+                                  f"Come back to FreeCAD. This window closes by itself and {after}."), 1):
+            rows.append(f"<tr><td style='padding-right:8px'>{'✓' if n < now else f'{n}.'}</td>"
+                        f"<td>{f'<b>{text}</b>' if n == now else text}</td></tr>")
+        self.steps.setText(f"<table cellspacing='0' cellpadding='3'>{''.join(rows)}</table>")
+
+    def _link(self, what: str) -> None:
+        if what == "copy":
+            QtWidgets.QApplication.clipboard().setText(self._terminal_command())
+            self.state.setText("Copied. Paste it into a terminal and press Enter; when it says you are signed in, "
+                               "close this window and send your message again.")
+        else:
+            self.open_page()
+
+    @staticmethod
+    def _terminal_command() -> str:
+        from . import claude_process
+
+        claude = claude_process.find_claude() or "claude"
+        return f'& "{claude}" auth login' if sys.platform == "win32" else f"{shlex.quote(claude)} auth login"
+
+    def _slow(self, proc: Any) -> None:
+        if self.proc is proc and not self.link:
+            self.state.setText("This takes longer than usual. Check your internet connection, or "
+                               "<a href='copy'>copy the terminal command</a> to sign in there.")
 
     def _choose_key(self) -> None:
         self.use_key = True
@@ -120,6 +161,7 @@ class SignInDialog(QtWidgets.QDialog):
         self.state.setText("Opening your browser…")
         debuglog.log("sign_in", step="start")
         proc.start()
+        QtCore.QTimer.singleShot(20000, self, lambda: self._slow(proc))
 
     def _read(self) -> None:
         if self.proc is None:
@@ -127,8 +169,8 @@ class SignInDialog(QtWidgets.QDialog):
         self.out += bytes(self.proc.readAllStandardOutput()).decode("utf-8", "replace")
         if not self.link and sign_in_link(self.out):
             self.link = sign_in_link(self.out)
-            self.state.setText("Finish the sign-in in your browser. This window closes by itself.<br>"
-                               "No page opened? <a href='page'>Open it again</a>")
+            self._step(2)
+            self.state.setText("Waiting for your browser… No page opened? <a href='page'>Open it again</a>")
             self.code_row.show()
 
     def open_page(self) -> None:
@@ -149,9 +191,9 @@ class SignInDialog(QtWidgets.QDialog):
         self.start_btn.setEnabled(True)
         self.start_btn.setText("Try again")
         self.code_row.hide()
-        self.state.setTextFormat(QtCore.Qt.PlainText)
-        self.state.setText(message)
-        self.state.setTextFormat(QtCore.Qt.AutoText)
+        self._step(1)
+        self.state.setText(f"{html.escape(message)}<br>Try again, or <a href='copy'>copy the terminal command</a> to "
+                           "sign in there.")
 
     def _finished(self, code: int, _status: Any = None) -> None:
         if self.proc is None:
@@ -210,7 +252,7 @@ class SignInMixin:
 
         _params().SetString("AuthMode", "subscription")
         self._update_mode_label()
-        self._note("Signed in.")
+        self._note("Signed in. Sending your message now." if self.unsent else "Signed in.")
         self._send_unsent()
 
     def _send_unsent(self) -> None:

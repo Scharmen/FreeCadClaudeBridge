@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.23.1 – the sign-in window opens for every login error (unreleased)
+
+- "Failed to authenticate: this login reached its time limit and cannot be renewed" was shown in the chat instead of opening the sign-in window: the panel only knew some of Claude Code's wordings. It now goes by the mark Claude Code puts on such an answer (`authentication_failed`), whatever the words are.
+- The window shows the way in three steps, with the current one in bold. If signing in there fails, it copies the command for a terminal.
+
 ## 1.23.0 – sign in from FreeCAD, see what changed (unreleased)
 
 - When Claude Code's login has ended ("OAuth refresh token is no longer valid; run /login"), the chat panel opens a sign-in window. It runs `claude auth login`, which opens the browser; a code field covers browsers that show one, and an API key can be entered instead. The message that could not be sent is kept and sent afterwards. It used to be lost behind an error naming a command that only exists in a terminal. Also in the ⚙ menu: Sign in to Claude….
