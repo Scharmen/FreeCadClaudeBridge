@@ -125,6 +125,21 @@ def preferences_cmd(action: str) -> int:
     return 0
 
 
+def check_print_cmd(objects: list[str], doc: str | None) -> int:
+    """The check_print tool for the chat panel's button: the same report, as one JSON line."""
+    import anyio
+
+    from . import mcp_server
+
+    try:
+        text = anyio.run(lambda: mcp_server.check_print(objects or None, doc=doc))
+    except Exception as e:  # noqa: BLE001 - the panel shows whatever went wrong
+        print(json.dumps({"error": str(e)[:600]}))
+        return 1
+    print(json.dumps(json.loads(text)))
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="freecad-bridge", description=f"FreeCAD × Claude Code bridge {__version__}")
     sub = parser.add_subparsers(dest="cmd", required=True)
@@ -152,6 +167,9 @@ def main(argv: list[str] | None = None) -> int:
     p_set.add_argument("action", nargs="?", choices=["show", "set", "reset"], default="show")
     p_set.add_argument("key", nargs="?")
     p_set.add_argument("value", nargs="?")
+    p_chk = sub.add_parser("check-print", help="check the open model for 3D printing (JSON)")
+    p_chk.add_argument("--doc", help="document name; without it the active one")
+    p_chk.add_argument("--object", action="append", default=[], help="only this object (repeatable)")
     args = parser.parse_args(argv)
 
     if args.cmd == "install":
@@ -181,6 +199,8 @@ def main(argv: list[str] | None = None) -> int:
         return preferences_cmd(args.action)
     if args.cmd == "settings":
         return settings_cmd(args.action, args.key, args.value)
+    if args.cmd == "check-print":
+        return check_print_cmd(args.object, args.doc)
     if args.cmd == "instances":
         print(json.dumps([i.info for i in list_instances()], indent=2))
         return 0

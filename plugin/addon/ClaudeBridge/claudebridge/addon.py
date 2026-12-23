@@ -140,17 +140,36 @@ def restart() -> None:
     _start_server(params().GetString("Transport", "auto"))
 
 
-def pending_update() -> str | None:
-    """Version of an addon installed after this FreeCAD started (it loads on the next start)."""
+def _installed() -> dict[str, Any]:
     import json
 
     marker = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), ".installed.json")
     try:
         with open(marker, encoding="utf-8") as f:
-            installed = json.load(f).get("version")
+            data = json.load(f)
     except (OSError, ValueError):
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+_loaded = _installed()          # what this FreeCAD runs
+
+
+def pending_update() -> str | None:
+    """Version of an addon installed after this FreeCAD started (it loads on the next start). A newer build of
+    the same version counts too."""
+    now = _installed()
+    if not now.get("version") or (now["version"] == __version__
+                                  and now.get("installed_at") == _loaded.get("installed_at")):
         return None
-    return installed if installed and installed != __version__ else None
+    return str(now["version"])
+
+
+def installed_when() -> str:
+    import time
+
+    at = _loaded.get("installed_at")
+    return time.strftime(", installed %d.%m.%Y %H:%M", time.localtime(at)) if isinstance(at, (int, float)) else ""
 
 
 def status_text() -> str:

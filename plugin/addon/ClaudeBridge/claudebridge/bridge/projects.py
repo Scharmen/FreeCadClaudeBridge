@@ -64,6 +64,40 @@ def place(path: str, kind: str, folder: str) -> str:
     return os.path.join(folder, SUBFOLDERS.get(kind, ""), path)
 
 
+FILE_TYPES = ("fcstd", "step", "stp", "iges", "igs", "brep", "stl", "3mf", "obj", "ply", "amf", "dxf", "svg", "pdf",
+              "png", "jpg", "jpeg", "gcode", "bgcode", "zip")
+SKIP_FOLDERS = {"vorschau", "node_modules", "__pycache__"}       # "vorschau": the print guide's preview pictures
+
+
+def files(folder: str, limit: int = 200) -> list[str]:
+    """What a model's folder holds for the user (models, exports, pictures), newest first."""
+    found: list[tuple[float, str]] = []
+    for where, folders, names in os.walk(folder):
+        deep = os.path.relpath(where, folder).count(os.sep) >= 4
+        folders[:] = [] if deep else [d for d in folders if not d.startswith(".") and d not in SKIP_FOLDERS]
+        for name in names:
+            if name.startswith(".") or name.rpartition(".")[2].lower() not in FILE_TYPES:
+                continue
+            path = os.path.join(where, name)
+            try:
+                found.append((os.path.getmtime(path), path))
+            except OSError:
+                continue
+        if len(found) > 5000:
+            break
+    return [p for _, p in sorted(found, reverse=True)[:limit]]
+
+
+def free_name(folder: str, label: str, ext: str) -> str:
+    """A path in `folder` that does not exist yet: "Car.3mf", then "Car (2).3mf"."""
+    base, n = folder_name(label), 1
+    while True:
+        path = os.path.join(folder, base + (f" ({n})" if n > 1 else "") + ext)
+        if not os.path.exists(path):
+            return path
+        n += 1
+
+
 def context(file: str, label: str, root: str, home: str = "") -> str:
     """For Claude's context line: where this model's files go."""
     folder = project_folder(file, label, root, home)

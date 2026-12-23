@@ -36,20 +36,24 @@ from .common import (
     _usage_path,
     context_line,
 )
+from .results import ResultsMixin
 from .sidebar import SidebarMixin
+from .signin import SignInMixin
 from .stream import (
     PERMISSION_MODES,
     check_init,
     parse_slash,
     session_lost,
     short_tool_name,
+    sign_in_needed,
     turn_summary,
 )
 from .updater import UpdatesMixin
 from .widgets import _ActiveDocWatcher, _ChatView, _Input
 
 
-class ChatPanel(SidebarMixin, ApprovalsMixin, AttachmentsMixin, UpdatesMixin, QtWidgets.QDockWidget):
+class ChatPanel(SidebarMixin, ApprovalsMixin, AttachmentsMixin, UpdatesMixin, SignInMixin, ResultsMixin,
+                QtWidgets.QDockWidget):
     def __init__(self, parent: Any = None) -> None:
         super().__init__("Claude", parent)
         self.setObjectName(OBJECT_NAME)
@@ -66,6 +70,13 @@ class ChatPanel(SidebarMixin, ApprovalsMixin, AttachmentsMixin, UpdatesMixin, Qt
         self.restart_after_turn = False
         self.outbox: list[tuple[str, Any]] = []    # sent, but the session has not started on it yet
         self.lost_sessions: set[str] = set()       # sessions Claude Code no longer has
+        self.signin = None                         # the open sign-in window
+        self.unsent: list[tuple[str, Any]] = []    # messages waiting for a new login
+        self.in_turn: list[tuple[str, Any]] = []   # messages of the running turn
+        self.quick_job = None                      # an export or check started from a button
+        self.before_picture = None
+        self.last_pair: tuple[str, str] = ("", "")
+        self.files_dialog = None
         self.recap = ""                            # what a new session is told about the lost one
         self.activity = activity.Activity()
         self.usage = _load_usage()
@@ -126,12 +137,18 @@ class ChatPanel(SidebarMixin, ApprovalsMixin, AttachmentsMixin, UpdatesMixin, Qt
                                   "files can be imported. Dropping or pasting files works too.")
         self.image_btn.clicked.connect(self.attach_files)
         head.addWidget(self.image_btn)
+        self.files_btn = QtWidgets.QToolButton()
+        self.files_btn.setText("📁")
+        self.files_btn.setToolTip("Files of this model: exports, print files, pictures; newest first")
+        self.files_btn.clicked.connect(self.show_files)
+        head.addWidget(self.files_btn)
         from .. import __version__
         self.version_label = QtWidgets.QLabel(f"v{__version__}")
         self.version_label.setStyleSheet("color: gray")
         self.version_label.linkActivated.connect(lambda _url: self.update_addon())
-        self.version_label.setToolTip(f"ClaudeBridge addon version {__version__}. After an update, restart "
-                                      "FreeCAD to load the new version.")
+        from ..addon import installed_when
+        self.version_label.setToolTip(f"ClaudeBridge addon version {__version__}{installed_when()}. After an "
+                                      "update, restart FreeCAD to load the new version.")
         head.addWidget(self.version_label)
         head.addWidget(self.menu_btn)
         lay.addLayout(head)
@@ -283,6 +300,7 @@ class ChatPanel(SidebarMixin, ApprovalsMixin, AttachmentsMixin, UpdatesMixin, Qt
             group.addAction(act)
             act.triggered.connect(lambda _=False, m=mode: self.set_mode(m))
         menu.addSeparator()
+        menu.addAction("Sign in to Claude…").triggered.connect(lambda: self.ask_sign_in(expired=False))
         menu.addAction("Set API key…").triggered.connect(self.ask_api_key)
         menu.addAction("Remove stored API key").triggered.connect(self.clear_api_key)
         menu.addSeparator()
@@ -319,7 +337,8 @@ class ChatPanel(SidebarMixin, ApprovalsMixin, AttachmentsMixin, UpdatesMixin, Qt
         self.mode_label.setToolTip(self.usage.limits_tooltip() if limits else "Plan usage shows here after "
                                    "Claude's first answer (Claude Code reports it with every answer).")
 
-    def ask_api_key(self) -> None:
+    def ask_api_key(self) -> bool:
+        stored = False
         key, ok = QtWidgets.QInputDialog.getText(self, "Claude API key", "Anthropic API key (stored in the Keychain):",
                                                  QtWidgets.QLineEdit.Password)
         if ok and key.strip():
@@ -327,9 +346,11 @@ class ChatPanel(SidebarMixin, ApprovalsMixin, AttachmentsMixin, UpdatesMixin, Qt
                 secrets.set_api_key(key)
                 _params().SetString("AuthMode", "api_key")
                 self._note("API key stored. Mode: API key.")
+                stored = True
             except Exception as e:
                 self._note(f"Could not store the key: {e}", error=True)
         self._update_mode_label()
+        return stored
 
     def clear_api_key(self) -> None:
         secrets.clear_api_key()
@@ -390,6 +411,11 @@ class ChatPanel(SidebarMixin, ApprovalsMixin, AttachmentsMixin, UpdatesMixin, Qt
                 self._answer_permission(rid, decision)
         elif url.scheme() == "report":
             self.create_debug_report()
+        elif url.scheme() == "signin":
+            self.ask_sign_in(expired=False)
+        elif url.scheme() == "quick":
+            what, _, name = QtCore.QUrl.fromPercentEncoding(rest.encode("utf-8")).partition(":")
+            self._quick(what, name)
         elif url.scheme() == "update":
             self.update_addon()
         elif url.scheme() == "sub":
@@ -430,7 +456,7 @@ class ChatPanel(SidebarMixin, ApprovalsMixin, AttachmentsMixin, UpdatesMixin, Qt
             self.session.blockSignals(True)
             self.session.close()
             self.session = None
-        self.outbox, self.recap = [], ""
+        self.outbox, self.in_turn, self.recap = [], [], ""
         self.perms.clear()
         self.session_always.clear()
         self._update_approval_bar()
@@ -539,6 +565,7 @@ class ChatPanel(SidebarMixin, ApprovalsMixin, AttachmentsMixin, UpdatesMixin, Qt
 
     def _deliver(self, session: ClaudeSession, prompt: str, blocks: Any) -> None:
         self.outbox.append((prompt, blocks))
+        self.in_turn.append((prompt, blocks))
         if self.recap and not prompt.startswith("/"):
             prompt, self.recap = self.recap + prompt, ""
         session.send_user(prompt, blocks=blocks)
@@ -654,6 +681,8 @@ class ChatPanel(SidebarMixin, ApprovalsMixin, AttachmentsMixin, UpdatesMixin, Qt
         self.turn_inputs = []
         self.turn_started = time.time()
         self.usage.start_turn()
+        if not getattr(self, "compacting", False):
+            self._picture_before()
         self.stopping = False
         self.stall_noted = False
         self.activity.start(time.time())
@@ -816,6 +845,9 @@ class ChatPanel(SidebarMixin, ApprovalsMixin, AttachmentsMixin, UpdatesMixin, Qt
         if session_lost(ev) and self.session and self.session.session_id:
             self._recover_lost_session(self.session.session_id)
             return
+        if sign_in_needed(ev):
+            self._login_lost(ev)
+            return
         if kind == "init" and self.activity.phase == "idle":   # a queued message got a turn of its own
             self._begin_turn()
             self._busy(True)
@@ -910,6 +942,17 @@ class ChatPanel(SidebarMixin, ApprovalsMixin, AttachmentsMixin, UpdatesMixin, Qt
         elif kind == "invalid":
             App.Console.PrintLog(f"ClaudeBridge chat: {ev.get('line')}\n")
 
+    def _login_lost(self, ev: dict[str, Any]) -> None:
+        """Keep what could not be sent and ask for a new sign-in instead of showing "run /login"."""
+        if ev.get("kind") == "result":
+            self.activity.on_event(ev, time.time())
+            self.unsent += [m for m in self.in_turn if m not in self.unsent]
+            self.in_turn, self.before_picture = [], None
+            if not self._working():
+                self.activity.stop()
+                self._busy(False)
+        self.ask_sign_in()
+
     def _finish_turn(self, ev: dict[str, Any]) -> None:
         interrupted = self.stopping and ev.get("is_error")
         if ev.get("is_error") and not interrupted and (ev.get("text") or ev.get("errors")):
@@ -919,6 +962,7 @@ class ChatPanel(SidebarMixin, ApprovalsMixin, AttachmentsMixin, UpdatesMixin, Qt
         if self._working():          # queued messages follow
             return
         dt = time.time() - self.turn_started
+        self.in_turn = []
         self.activity.stop()
         self._busy(False)
         active = self.store.active(self.current_key)
@@ -928,6 +972,10 @@ class ChatPanel(SidebarMixin, ApprovalsMixin, AttachmentsMixin, UpdatesMixin, Qt
         changed = self._render_turn_summary()
         self._autosave()
         self._render_new_files()
+        if changed:
+            self._picture_after()
+            self._quick_buttons()
+        self.before_picture = None
         if changed and not interrupted:
             self._ask_feedback()
         parts, icons = [f"Done in {dt:.0f} s"], ["⏱"]
@@ -1237,6 +1285,9 @@ class ChatPanel(SidebarMixin, ApprovalsMixin, AttachmentsMixin, UpdatesMixin, Qt
             self._note(f"ClaudeBridge {newer} is installed: restart FreeCAD to load it.")
 
     # ----- rendering -----
+
+    def _append_buttons(self, items: list[tuple[str, str, str]]) -> None:
+        self._append(_buttons(items))
 
     def _append(self, fragment: str) -> None:
         self.view.append(fragment)

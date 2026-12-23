@@ -161,6 +161,8 @@ class StreamParser:
 
     def _assistant(self, ev: dict[str, Any]) -> list[dict[str, Any]]:
         out: list[dict[str, Any]] = []
+        if str(ev.get("error") or "").startswith("authentication"):
+            return out                            # "Please run /login" is no answer of Claude; the result says it too
         for block in (ev.get("message") or {}).get("content") or []:
             bt = block.get("type")
             if bt == "text" and not self._deltas_in_message:
@@ -336,6 +338,24 @@ def short_tool_name(name: str) -> str:
 
 _request_ids = itertools.count(1)
 PERMISSION_MODES = ["default", "acceptEdits", "plan", "auto", "bypassPermissions"]
+
+
+_NO_LOGIN = re.compile(r"not logged in|/login\b|oauth (refresh |access )?token|invalid api key|"
+                       r"authentication_(error|failed)|re-?authenticate", re.I)
+
+
+def sign_in_needed(ev: dict[str, Any]) -> bool:
+    """Claude Code has no valid login: a turn failed for it, or a request such as a model change was refused."""
+    if ev.get("kind") == "result" and ev.get("is_error"):
+        return bool(_NO_LOGIN.search(" ".join([str(ev.get("text") or ""), *(ev.get("errors") or [])])))
+    return bool(ev.get("kind") == "control_response" and not ev.get("ok")
+                and _NO_LOGIN.search(str(ev.get("error") or "")))
+
+
+def sign_in_link(output: str) -> str:
+    """The page `claude auth login` prints in case the browser did not open."""
+    m = re.search(r"https://(?:[\w-]+\.)*(?:claude\.ai|claude\.com|anthropic\.com)/\S+", output)
+    return m.group(0) if m else ""
 
 
 def session_lost(ev: dict[str, Any]) -> bool:

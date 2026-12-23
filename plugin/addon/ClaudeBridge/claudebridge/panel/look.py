@@ -184,3 +184,65 @@ def files_table(paths: list[str], t: dict[str, str], browser: str) -> str:
         if len(paths) > 8 else ""
     return (f"<p style='margin-top:6px'><b>📂 New files</b></p><table cellspacing='0' cellpadding='4' border='1' "
             f"style='border-color:{t['table_line']}; border-style:solid'>{''.join(rows)}{more}</table>")
+
+
+# ---------- before and after
+
+def changed_cells(a: bytes, b: bytes, width: int, height: int, threshold: int = 24) -> set[tuple[int, int]]:
+    """Where two small pictures (4 bytes per pixel, same size) differ."""
+    out = set()
+    for i in range(0, min(len(a), len(b), width * height * 4), 4):
+        if a[i:i + 3] != b[i:i + 3] and sum(abs(a[i + k] - b[i + k]) for k in range(3)) > threshold:
+            out.add(((i // 4) % width, i // 4 // width))
+    return out
+
+
+def outline(cells: set[tuple[int, int]], grow: int = 1) -> list[tuple[int, int, int, int]]:
+    """The lines around the changed places, in cell units (x0, y0, x1, y1), a little outside of them."""
+    span = range(-grow, grow + 1)
+    big = {(x + dx, y + dy) for x, y in cells for dx in span for dy in span}
+    lines = []
+    for x, y in big:
+        for neighbour, line in (((x - 1, y), (x, y, x, y + 1)), ((x + 1, y), (x + 1, y, x + 1, y + 1)),
+                                ((x, y - 1), (x, y, x + 1, y)), ((x, y + 1), (x, y + 1, x + 1, y + 1))):
+            if neighbour not in big:
+                lines.append(line)
+    return lines
+
+
+def pictures(items: list[tuple[str, str]], width: int, t: dict[str, str], caption: str = "") -> str:
+    """Pictures side by side, (label, path); a click opens one in full size."""
+    cells = "".join(
+        f"<td><font color='{t['muted']}'><small>{html.escape(label)}</small></font><br>"
+        f"<a href='open:{html.escape(path, quote=True)}'><img src='{_file_url(path)}' width='{width}'></a></td>"
+        for label, path in items)
+    below = f"<div><font color='{t['muted']}'><small>{html.escape(caption)}</small></font></div>" if caption else ""
+    return f"<table cellspacing='4' cellpadding='0' style='margin-top:6px'><tr>{cells}</tr></table>{below}"
+
+
+def _file_url(path: str) -> str:
+    from pathlib import Path
+
+    return html.escape(Path(path).as_uri(), quote=True)
+
+
+def check_table(report: dict[str, Any], t: dict[str, str]) -> str:
+    """The print check's answer in words: what must be fixed (✗) and what depends on the printer (⚠)."""
+    rows = []
+    prints = report.get("prints") or []
+    for p in prints:
+        found = [("✗", t["error"], x) for x in p.get("problems") or []] + \
+                [("⚠", t["muted"], x) for x in p.get("warnings") or []]
+        if not found:
+            continue
+        names = p.get("objects") or []
+        rows.append(f"<tr><td colspan='2'><b>{html.escape(', '.join(map(str, names[:4])))}"
+                    f"{' …' if len(names) > 4 else ''}</b></td></tr>")
+        for sign, color, x in found[:6]:
+            fix = f"<br><font color='{t['muted']}'>{html.escape(str(x['fix']))}</font>" if x.get("fix") else ""
+            rows.append(f"<tr><td><font color='{color}'>{sign}</font></td><td>{html.escape(str(x.get('cause', '')))}"
+                        f"{fix}</td></tr>")
+    head = (f"<font color='{t['ok']}'>✓ Ready to print</font>" if report.get("ok") and prints
+            else "Nothing to check" if not prints else f"<font color='{t['error']}'>Fix before printing</font>")
+    return (f"<p style='margin-top:6px'><b>🔍 Print check: {head}</b></p>"
+            + (f"<table cellspacing='0' cellpadding='4'>{''.join(rows)}</table>" if rows else ""))

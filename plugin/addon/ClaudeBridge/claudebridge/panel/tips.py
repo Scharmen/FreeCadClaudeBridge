@@ -22,6 +22,10 @@ BUTTON_TIPS = {      # by label first, then by link prefix
     "open:": "Open this file with its app",
     "restorecopy:": "Open this safety copy as a separate, unsaved document",
     "reveal:": "Show this file in its folder",
+    "signin:": "Open the sign-in window",
+    "quick:3mf": "Write the whole model as one coloured 3MF file; runs in FreeCAD, without Claude",
+    "quick:part": "Write only the part selected in the 3D view as a 3MF file; runs in FreeCAD, without Claude",
+    "quick:check": "Check walls, overhangs and stability for 3D printing; runs on this computer, without Claude",
     "update:": "Update the Claude Code plugin and the FreeCAD addon to the newest version",
     "snapshots:": "Open the folder with the copies of unsaved documents the bridge keeps",
 }

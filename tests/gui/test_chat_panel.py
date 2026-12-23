@@ -2,6 +2,7 @@
 
 import json
 import os
+import re
 import sys
 import time
 
@@ -22,14 +23,32 @@ FAKE = """#!{python}
 import json, sys
 def say(**ev):
     print(json.dumps(ev), flush=True)
-if "--resume" in sys.argv:
+if "--resume" in sys.argv and sys.argv[sys.argv.index("--resume") + 1] != {fresh!r}:
     sid = sys.argv[sys.argv.index("--resume") + 1]
     text = "No conversation found with session ID: " + sid
     print(text, file=sys.stderr)
     say(type="result", subtype="error_during_execution", is_error=True, num_turns=0, session_id=sid, errors=[text])
     sys.exit(1)
+import os
+LOGIN = {got!r} + ".loggedout"
+if sys.argv[1:3] == ["auth", "login"]:
+    print("Opening browser to sign in\\nIf the browser didn't open, visit:\\n"
+          "https://claude.ai/oauth/authorize?state=test\\nPaste code here if prompted > ", flush=True)
+    if sys.stdin.readline().strip() != "good-code":
+        print("Login failed: Invalid code")
+        sys.exit(1)
+    os.unlink(LOGIN)
+    print("Login successful.")
+    sys.exit(0)
 for line in sys.stdin:
     msg = json.loads(line)
+    if msg["type"] == "user" and os.path.exists(LOGIN):
+        text = "Not logged in \u00b7 Please run /login"
+        say(type="system", subtype="init", session_id={fresh!r}, tools=[], mcp_servers=[], model="fake")
+        say(type="assistant", error="authentication_failed",
+            message=dict(role="assistant", content=[dict(type="text", text=text)]))
+        say(type="result", subtype="success", is_error=True, num_turns=1, result=text, session_id={fresh!r})
+        continue
     if msg["type"] == "control_request":
         say(type="control_response", response=dict(subtype="success", request_id=msg["request_id"], response=dict()))
     elif msg["type"] == "user":
@@ -45,7 +64,8 @@ def py(code):
     return client.call("run_python", {"code": code, "doc": DOC, "recompute": False}, timeout_s=30).result["result"]
 
 
-PANEL = "from claudebridge.panel import claude_process, common, dock\np = dock.ensure_panel()\n"
+PANEL = ("from claudebridge.panel import claude_process, common, dock\np = dock.ensure_panel()\n"
+         "from PySide import QtCore\ndef later(f): QtCore.QTimer.singleShot(0, f)  # like a click\n")
 
 
 @pytest.fixture
@@ -148,3 +168,87 @@ def test_a_model_from_the_chat_list_comes_to_the_front(panel):
                           f"Gui.getDocument({DOC!r}).ActiveView)")[:2] == [DOC, DOC]
     finally:
         client.call("document", {"action": "close", "name": "PanelOther", "force": True})
+
+
+def test_a_lost_login_opens_a_popup_and_the_message_is_sent_afterwards(panel):
+    login = panel.with_name(panel.name + ".loggedout")
+    login.write_text("")
+    py(PANEL + "p.send('make the roof flatter')")
+    assert wait_for("p.signin is not None and p.signin.isVisible() and not p._working()")
+    text = py(PANEL + "_result = p.transcript()")
+    assert "Please run /login" not in text and "kept" in text
+    assert not panel.exists()
+    py(PANEL + "p.signin.start()")
+    assert wait_for("p.signin.link")
+    py(PANEL + "p.signin.code.setText('wrong')\np.signin.send_code()")
+    assert wait_for("p.signin.start_btn.isEnabled() and 'Invalid code' in p.signin.state.text()")
+    py(PANEL + "p.signin.start()")
+    assert wait_for("p.signin.link")
+    py(PANEL + "p.signin.code.setText('good-code')\np.signin.send_code()")
+    assert wait_for("'On it again.' in p.transcript() and not p._working()"), py(PANEL + "_result = p.transcript()")
+    assert not login.exists() and py(PANEL + "_result = p.signin is None")
+    messages = sent(panel)
+    assert len(messages) == 1 and "make the roof flatter" in messages[0]
+
+
+def test_a_refused_model_check_opens_the_popup_once(panel):
+    ev = dict(kind="control_response", ok=False, error="Unable to validate model: OAuth refresh token is no longer "
+                                                       "valid; run /login to re-authenticate")
+    py(PANEL + f"p._on_event({ev!r})\nfirst = p.signin\np._on_event({ev!r})\nassert p.signin is first")
+    text = py(PANEL + "_result = p.transcript()")
+    assert "Claude Code refused" not in text and text.count("sign-in has expired") == 1
+    py(PANEL + "p.signin.reject()")
+    assert wait_for("p.signin is None")
+
+
+def test_before_and_after_pictures_and_buttons(panel):
+    py("doc.addObject('Part::Box', 'Cube')\ndoc.recompute()\nv = Gui.activeDocument().activeView()\n"
+       "v.setAnimationEnabled(False)\nv.viewIsometric()\nv.fitAll()")
+
+    def camera():
+        text = py("_result = Gui.activeDocument().activeView().getCamera()")
+        lines = re.findall(r"^\s*(?:position|orientation|height) (.+)$", text, re.M)
+        return [float(x) for line in lines for x in line.split()]
+
+    own = camera()
+    py(PANEL + "p._picture_before()\nh = doc.addObject('Part::Cylinder', 'Knob')\nh.Radius = 2\nh.Height = 14\n"
+               "h.Placement.Base = Vector(5, 5, 0)\ndoc.recompute()\n"
+               "p.last_summary = dict(created=['Knob'], changed=[], deleted=[], documents=[doc.Name])\n"
+               "p._picture_after()\np._quick_buttons()")
+    state = py(PANEL + "_result = dict(text=p.transcript(), html=p.view.toHtml(), pair=p.last_pair)")
+    assert "Before" in state["text"] and "After" in state["text"] and "Export 3MF" in state["text"]
+    before, after = state["pair"]
+    assert os.path.getsize(before) > 500 and os.path.getsize(after) > 500
+    marked = py(f"from PySide import QtGui\ni = QtGui.QImage({after!r})\n"
+                "_result = sum(i.pixelColor(x, y).name() == '#d97757' for x in range(i.width()) for y in "
+                "range(i.height()))")
+    assert marked > 100, "the changed place is outlined"
+    assert camera() == pytest.approx(own, abs=1e-3), "the user's view stays as it is"
+    os.unlink(before)
+    os.unlink(after)
+
+
+def test_export_without_claude(panel, tmp_path):
+    path = str(tmp_path / "Toy" / "Toy.FCStd")
+    os.makedirs(os.path.dirname(path))
+    py(f"a = doc.addObject('Part::Box', 'Cube')\nb = doc.addObject('Part::Box', 'Lid')\nb.Placement.Base.x = 30\n"
+       f"doc.recompute()\ndoc.saveAs({path!r})")
+    py(PANEL + "later(lambda n=doc.Name: p._quick('3mf', n))")
+    assert time.sleep(0.5) is None and wait_for("not p.quick_job", 60)
+    whole = tmp_path / "Toy" / "exports" / "Toy.3mf"
+    assert whole.is_file(), py(PANEL + "_result = p.transcript()")
+    py(PANEL + "Gui.Selection.clearSelection()\nlater(lambda n=doc.Name: p._quick('part', n))")
+    time.sleep(0.5)
+    assert "Select the part" in py(PANEL + "_result = p.transcript()")
+    py(PANEL + "Gui.Selection.addSelection(doc.Name, 'Lid')\nlater(lambda n=doc.Name: p._quick('part', n))")
+    assert time.sleep(0.5) is None and wait_for("not p.quick_job", 60)
+    part = tmp_path / "Toy" / "exports" / "Lid.3mf"
+    assert part.is_file() and part.stat().st_size < whole.stat().st_size
+    py(PANEL + "later(lambda n=doc.Name: p._quick('check', n))")
+    assert time.sleep(0.5) is None and wait_for("not p.quick_job", 90)
+    text = py(PANEL + "_result = p.transcript()")
+    assert "Ready to print" in text or "\u26a0" in text, text
+    assert not panel.exists(), "nothing was sent to Claude"
+    names = py(PANEL + "p.show_files()\n_result = [p.files_dialog.list.item(i).text() "
+                       "for i in range(p.files_dialog.list.count())]\np.files_dialog.close()")
+    assert any("Toy.3mf" in n for n in names) and any("Lid.3mf" in n for n in names)

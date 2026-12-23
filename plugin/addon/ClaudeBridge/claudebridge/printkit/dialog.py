@@ -280,14 +280,14 @@ def prepare(doc: Any, options: dict[str, Any], folder: str) -> dict[str, str]:
     return {"work": work, "script": script, "folder": folder, "lang": options.get("lang", "en")}
 
 
-def finish(job: dict[str, str], output: str) -> dict[str, Any]:
+def finish(job: dict[str, str], output: str, with_guide: bool = True) -> dict[str, Any]:
     """After the job: make the guide, say what happened."""
     if "FCB_PRINT_OK" not in output:
         lines = [ln for ln in output.splitlines() if ln.strip()]
         return {"ok": False, "why": "\n".join(lines[-4:])[:600]}
     with open(os.path.join(job["folder"], "report.json"), encoding="utf-8") as f:
         report = json.load(f)
-    if report.get("plan_only"):
+    if report.get("plan_only") or not with_guide:
         return {"ok": True, "guide": None, "pieces": plan.print_count(report), "report": report}
     name = "Anleitung.pdf" if report.get("lang") == "de" else "Assembly_guide.pdf"
     pdf = guide.build(report, job["folder"], os.path.join(job["folder"], name))
@@ -314,9 +314,10 @@ def printer_preset(name: str) -> tuple[str, dict[str, Any]] | None:
 
 
 def options_for(doc: Any, printer: tuple[str, dict[str, Any]], split: bool, join: str, lang: str,
-                merge_colors: bool = False) -> dict[str, Any]:
-    """The dialog's options without the dialog: what is visible, its colours, everything that turns."""
-    items = collect(doc)
+                merge_colors: bool = False, only: list[str] | None = None) -> dict[str, Any]:
+    """The dialog's options without the dialog: what is visible (or only the named objects), its colours,
+    everything that turns."""
+    items = [o for o in collect(doc) if only is None or o["name"] in only]
     moving = [{k: m[k] for k in ("objects", "axis", "axle")} for m in plan.detect_moving(items)]
     name, preset = printer
     return {"name": doc.Label, "lang": lang, "whole": True, "split": split, "join": join, "merge_colors": merge_colors,
