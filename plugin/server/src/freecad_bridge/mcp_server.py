@@ -388,10 +388,11 @@ async def view(action: Literal["fit", "set_view", "show", "hide", "isolate", "is
 @mcp.tool(annotations=WRITE,
           structured_output=False)
 async def run_headless(script: str, timeout_s: float | None = None) -> str:
-    """Run a Python script in a separate freecadcmd (no GUI, no open documents): heavy booleans,
-    fillets on big models, batch work; a crash never touches the user's FreeCAD.
+    """Run a Python script in a separate freecadcmd (no GUI or documents): heavy booleans,
+    fillets, batch work; a crash spares the user's app.
     `WORKDIR` is a scratch folder; set `_result` to return a value; open and save documents by
-    path. A job that would exhaust memory is stopped (`killed`). Default timeout 600 s."""
+    path. A job exhausting memory is stopped (`killed`). Default timeout 600 s.
+    Over 30 s: start steps with `# %% name`; a rerun skips unchanged ones."""
     try:
         return _dump(await headless.run_headless(script, timeout_s))
     except RuntimeError as e:

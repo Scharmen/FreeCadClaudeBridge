@@ -87,3 +87,88 @@ def test_run_headless_with_real_freecadcmd(install, bridge):
     assert out["ok"], out
     assert out["result"] == {"volume": 6000.0} and "done" in out["output"]
     assert (Path(out["workdir"]) / "b.step").stat().st_size > 1000
+
+
+STAGED = """import FreeCAD as App, Part, Mesh, MeshPart, math
+from FreeCAD import Vector
+R = 6
+class Guard:
+    def __init__(self, s): self.s = s
+    def cut(self, t): self.s = self.s.cut(t); return self
+def hole(x, r=R / 4): return Part.makeCylinder(r, 40, Vector(x, 5, -5))
+# %% body
+print("building body")
+box = Part.makeBox(30, 10, 20)
+box.Placement = App.Placement(Vector(1, 2, 3), App.Rotation(Vector(0, 0, 1), 30))
+flat = Part.makeBox(30, 10, 20)
+edge = flat.Edges[0]
+g = Guard(flat)
+parts = {'a': box, 'holes': [hole(5), hole(12)], 'none': Part.Shape()}
+curve = Part.BSplineCurve(); curve.interpolate([Vector(0, 0, 0), Vector(5, 3, 0), Vector(9, 0, 2)])
+line = Part.LineSegment(Vector(), Vector(1, 2, 3))
+mesh = MeshPart.meshFromShape(Shape=flat, LinearDeflection=0.1)
+pl, rot, mat, bb = box.Placement, App.Rotation(10, 20, 30), box.Placement.toMatrix(), box.BoundBox
+# %% cuts
+for h in parts['holes']: g.cut(h)
+rounded = flat.makeFillet(1, [edge])
+# %% report
+def r(v): return round(v, 6)
+_result = {'box': r(box.Volume), 'g': r(g.s.Volume), 'valid': g.s.isValid(), 'rounded': r(rounded.Volume),
+           'mine': any(e.isSame(edge) for e in flat.Edges), 'place': [r(v) for v in box.Placement.Base],
+           'poles': [[r(c) for c in p] for p in curve.getPoles()], 'line': r(line.length()),
+           'facets': mesh.CountFacets, 'mesh': r(mesh.Volume), 'null': parts['none'].isNull(),
+           'pl': [r(v) for v in pl.Rotation.Q], 'rot': [r(v) for v in rot.Q], 'mat': [r(v) for v in mat.A],
+           'bb': r(bb.DiagonalLength), 'cylinder': type(parts['holes'][0].Faces[0].Surface).__name__}
+"""
+
+
+def test_stages_keep_real_shapes(install, bridge, monkeypatch):
+    """A state read back gives the same numbers as a build in one go; only the changed stage runs."""
+    platforms.update_config(freecadcmd_cmd=install.command, freecadcmd=install.freecadcmd)
+    whole = anyio.run(headless.run_headless, STAGED.replace("# %%", "#"), 300)
+    assert whole["ok"] and "stages" not in whole, whole
+    save_all = "import sys\nsys.modules['fcb_stages'].SAVE_AFTER_S = 0\n"
+
+    def run(script):
+        out = anyio.run(headless.run_headless, save_all + script, 300)
+        return out, [s["state"] for s in out["stages"]]
+
+    first, states = run(STAGED)
+    assert first["ok"] and states == ["built"] * 4, first
+    assert not any("not_saved" in s for s in first["stages"]), first["stages"]
+    broken, states = run(STAGED.replace("def r(v)", "1 / 0\ndef r(v)"))
+    assert not broken["ok"] and states == ["reused"] * 3 + ["failed"], broken
+    again, states = run(STAGED.replace("def r(v)", "fixed = 1\ndef r(v)"))
+    assert states == ["reused"] * 3 + ["built"] and "building body" not in again["output"]
+    assert again["result"] == first["result"] == whole["result"]
+    middle, states = run(STAGED.replace("g.cut(h)", "g.cut(h).cut(hole(20))"))
+    assert states == ["reused", "reused", "built", "built"] and middle["result"]["g"] < first["result"]["g"]
+
+
+def test_an_open_document_is_not_kept_in_a_state(install, bridge):
+    platforms.update_config(freecadcmd_cmd=install.command, freecadcmd=install.freecadcmd)
+    out = anyio.run(headless.run_headless, "import sys\nsys.modules['fcb_stages'].SAVE_AFTER_S = 0\n"
+                    "import FreeCAD as App\n# %% doc\nd = App.newDocument('X')\n# %% end\n_result = d.Name\n", 300)
+    assert out["ok"] and out["result"] == "X" and "document" in out["stages"][1]["not_saved"]
+
+
+def test_a_shape_file_under_a_computed_name_is_watched(install, bridge):
+    """Claude's car build reads its lettering with Part.read(OUT + k + '.brep'): C++ reads it, unseen by Python."""
+    platforms.update_config(freecadcmd_cmd=install.command, freecadcmd=install.freecadcmd)
+
+    def run(script):
+        out = anyio.run(headless.run_headless, "import sys\nsys.modules['fcb_stages'].SAVE_AFTER_S = 0\n" + script, 300)
+        assert out["ok"], out
+        return out
+
+    def box(size):
+        run(f"import Part\n# %% a\nPart.makeBox({size}, 1, 1).exportBrep({str(bridge)!r} + '/b.brep')\n")
+
+    script = (f"import Part\nOUT = {str(bridge)!r}\ndef get(k): return Part.read(OUT + '/' + k + '.brep')\n"
+              "# %% read\ns = get('b')\n# %% end\n_result = s.Volume\n")
+    box(2)
+    assert round(run(script)["result"], 6) == 2
+    assert [s["state"] for s in run(script)["stages"]] == ["reused"] * 3
+    box(35)
+    changed = run(script)
+    assert round(changed["result"], 6) == 35 and [s["state"] for s in changed["stages"]] == ["reused", "built", "built"]

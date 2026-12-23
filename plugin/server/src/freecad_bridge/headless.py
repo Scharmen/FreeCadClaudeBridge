@@ -13,10 +13,11 @@ from typing import Any
 
 import anyio
 
-from . import memguard, platforms, settings
+from . import memguard, platforms, settings, stages
 from .client import list_instances
 
-MARKER = re.compile(r"FCB_(STATUS|RESULT)=")
+MARKER = re.compile(r"FCB_(STATUS|RESULT|STAGE)=")
+LONG_S = 60.0       # a script without stages that ran longer gets the hint to use them
 PROGRESS = re.compile(r"\(\s*\d+ %\)|Checking topology\.*|Importing project files\.*|Postprocessing\.*")
 MAX_OUTPUT = 20000
 KEEP_WORKDIRS = 20  # older headless work folders are removed
@@ -37,6 +38,27 @@ except BaseException:
 else:
     print("FCB_STATUS=ok")
 print("FCB_RESULT=" + _json.dumps(_result, default=repr))
+"""
+
+
+STAGED_WRAPPER = """\
+import json as _json, sys as _sys, traceback as _tb, importlib.util as _util
+_spec = _util.spec_from_file_location("fcb_stages", {module!r})
+_stages = _util.module_from_spec(_spec)
+_sys.modules["fcb_stages"] = _stages
+_spec.loader.exec_module(_stages)
+_ns = {{k: v for k, v in globals().items() if not k.startswith("_")}}
+_ns.update(WORKDIR={workdir!r}, _result=None)
+try:
+    _stages.run(open({script!r}, encoding="utf-8").read(), _ns, {store!r})
+except SystemExit:
+    pass
+except BaseException:
+    _tb.print_exc()
+    print("FCB_STATUS=error")
+else:
+    print("FCB_STATUS=ok")
+print("FCB_RESULT=" + _json.dumps(_ns["_result"], default=repr))
 """
 
 
@@ -64,6 +86,7 @@ OCCT_NOISE = re.compile(r"^(\*{3,}.*|Step File Name.*|.*Statistics on Transfer.*
 
 def parse_output(stdout: str) -> dict[str, Any]:
     status, result, lines = None, None, []
+    steps: dict[Any, dict[str, Any]] = {}
     for line in ANSI.sub("", stdout).splitlines():
         found = MARKER.search(line)         # progress text from C++ can sit on the same line as a marker
         rest = ""
@@ -71,6 +94,13 @@ def parse_output(stdout: str) -> dict[str, Any]:
             value = line[found.end():]
             if found.group(1) == "STATUS":
                 status = value.split()[0] if value.split() else ""
+            elif found.group(1) == "STAGE":
+                try:
+                    step, end = json.JSONDecoder().raw_decode(value)
+                    steps[step.pop("i", len(steps))] = step         # "running" is replaced by how it ended
+                    rest = value[end:]
+                except (ValueError, AttributeError):
+                    pass
             else:
                 try:
                     result, end = json.JSONDecoder().raw_decode(value)
@@ -86,7 +116,8 @@ def parse_output(stdout: str) -> dict[str, Any]:
     text = "\n".join(lines).strip()
     if len(text) > MAX_OUTPUT:
         text = text[:MAX_OUTPUT] + f"\n… truncated ({len(text)} chars)"
-    return {"status": status, "result": result, "output": text}
+    return {"status": status, "result": result, "output": text,
+            **({"stages": list(steps.values())} if steps else {})}
 
 
 async def run_headless(script: str, timeout_s: float | None = None) -> dict[str, Any]:
@@ -103,7 +134,10 @@ async def run_headless(script: str, timeout_s: float | None = None) -> dict[str,
     script_path = workdir / "script.py"
     script_path.write_text(script, encoding="utf-8")
     wrapper = workdir / "wrapper.py"
-    wrapper.write_text(WRAPPER.format(workdir=str(workdir), script=str(script_path)), encoding="utf-8")
+    staged = stages.has_stages(script)
+    template = STAGED_WRAPPER if staged else WRAPPER
+    wrapper.write_text(template.format(workdir=str(workdir), script=str(script_path), module=stages.__file__,
+                                       store=str(Path(platforms.bridge_dir()) / "stages")), encoding="utf-8")
     t0 = time.monotonic()
     timed_out = False
     budget = memguard.Budget.current()
@@ -154,6 +188,13 @@ async def run_headless(script: str, timeout_s: float | None = None) -> dict[str,
     platforms.audit_record("run_headless", script=script[:20_000], workdir=str(workdir), exit_code=proc.returncode,
                            timed_out=timed_out, killed=killed, peak_mb=memory["peak_mb"], ok=ok,
                            ms=round((time.monotonic() - t0) * 1000))
-    return {"exit_code": proc.returncode, "timed_out": timed_out, "duration_s": round(time.monotonic() - t0, 1),
-            "ok": ok, "killed": killed, "memory": memory, "result": parsed["result"],
-            "output": parsed["output"], "workdir": str(workdir)}
+    took = time.monotonic() - t0
+    out = {"exit_code": proc.returncode, "timed_out": timed_out, "duration_s": round(took, 1),
+           "ok": ok, "killed": killed, "memory": memory, "result": parsed["result"],
+           "output": parsed["output"], "workdir": str(workdir)}
+    if staged:
+        out["stages"] = parsed.get("stages", [])
+    elif took > LONG_S:
+        out["hint"] = ("Long script: start its steps with `# %% name` lines (also in a file run with "
+                       "exec(open(path).read())). The next run then goes on after the last unchanged step.")
+    return out

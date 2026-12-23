@@ -54,3 +54,26 @@ shape = doc.getObject("Body").Shape
 Import.export([doc.getObject("Body")], os.path.join(WORKDIR, "model.step"))
 _result = {"volume": shape.Volume, "step": os.path.join(WORKDIR, "model.step")}
 ```
+
+### Long builds in stages
+
+A build of more than about 30 s is written in stages, so that an error in a late step does not cost the early ones again. A line `# %% name` at the start of a line begins a stage, in the script itself or in a file run with `exec(open("/path/build.py").read())`:
+
+```text
+import Part
+OUT = "/path/to/project/out/"
+# %% shell
+shell = outer.cut(inner)
+# %% windows
+for w in windows: shell = shell.cut(w)
+# %% export
+shell.exportBrep(OUT + "shell.brep")
+_result = shell.isValid()
+```
+
+- After each stage the variables are saved (shapes, meshes, vectors, numbers, own functions and simple classes). The next run starts after the last stage whose code, and everything before it, is unchanged. `stages` in the answer says what was `reused`, `built` or `failed`.
+- **Fix the stage that failed and run the same script again.** Do not copy its beginning into a test script: that has other code and starts from zero. Put trial code into a new last stage.
+- Slow, settled steps come first, what you still try out comes last. Changing a value at the top rebuilds everything below it, so set a value in the stage that first uses it.
+- A changed helper module or input file is noticed. `not_saved` names what stands in the way: usually an open document (close it, keep `obj.Shape` in a variable) or `WORKDIR`, which differs in every run (use a fixed folder, or use it only in the last stage).
+- A helper module is imported afresh: values the script put into it with a call are gone. Keep state in the script's variables.
+- A reused stage does not run, so files it wrote are not written again: export in the last stage.
