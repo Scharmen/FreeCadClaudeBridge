@@ -278,11 +278,8 @@ class SidebarMixin:
         try:
             Gui.setActiveDocument(doc.Name)
             view = Gui.getDocument(doc.Name).ActiveView
-            area = Gui.getMainWindow().findChild(QtWidgets.QMdiArea)
-            for sub in area.subWindowList() if area is not None else []:
-                if sub.widget() is not None and sub.widget().windowTitle().startswith(doc.Label) and view:
-                    area.setActiveSubWindow(sub)
-                    break
+            if view:            # FreeCAD's own call: PySide must not touch the windows, or FreeCAD aborts on quit
+                Gui.getMainWindow().setActiveWindow(view)
         except Exception:  # noqa: BLE001 (no GUI document, e.g. while FreeCAD closes)
             pass
 

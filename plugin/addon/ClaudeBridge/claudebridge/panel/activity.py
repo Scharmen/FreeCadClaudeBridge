@@ -27,7 +27,7 @@ class Activity:
         self.phase = "idle"            # starting, thinking, writing, tool, approval, retrying, idle
         self.since = 0.0
         self.tool = ""
-        self.tool_id: str | None = None
+        self.running: dict[str, tuple[str, float]] = {}   # tools without a result yet: name and start
         self.tokens = 0                # estimate for the thinking block in progress (sum of its steps)
         self.retry: dict[str, Any] = {}
         self.retry_at = 0.0
@@ -41,7 +41,8 @@ class Activity:
     def start(self, now: float) -> None:
         self.started = self.last_event = self.since = self.progress_at = now
         self.samples, self.long_noted = [], False
-        self.phase, self.tool, self.tool_id, self.tokens = "starting", "", None, 0
+        self.phase, self.tool, self.tokens = "starting", "", 0
+        self.running = {}
         self.done_tokens = {}
 
     def stop(self) -> None:
@@ -58,6 +59,10 @@ class Activity:
             self.thinking_since = None
         if phase != self.phase:
             self.phase, self.since = phase, now
+
+    def _show_running(self, now: float) -> None:
+        self._set("tool", now)
+        self.tool, self.since = list(self.running.values())[-1]
 
     def thought_tokens(self) -> int:
         return sum(self.done_tokens.values()) + self.tokens
@@ -88,12 +93,14 @@ class Activity:
         elif kind in ("text_delta", "text"):
             self._set("writing", now)
         elif kind == "tool_use":
-            self._set("tool", now)
-            self.since = now
-            self.tool, self.tool_id = short_tool_name(ev.get("name", "?")), ev.get("id")
+            self.running[str(ev.get("id"))] = (short_tool_name(ev.get("name", "?")), now)
+            self._show_running(now)
         elif kind == "tool_result":
-            self._set("starting", now)          # waiting for Claude's next step
-            self.tool_id = None
+            self.running.pop(str(ev.get("id")), None)
+            if self.running:                    # Claude starts several at once: the others still work
+                self._show_running(now)
+            else:
+                self._set("starting", now)      # waiting for Claude's next step
         elif kind == "permission_request":
             self._set("approval", now)
         elif kind == "api_retry":
@@ -103,6 +110,7 @@ class Activity:
         elif kind == "status" and ev.get("status") == "compacting":
             self._set("compacting", now)
         elif kind == "result":
+            self.running = {}
             self._set("idle", now)
         if progress:
             self.progress_at = now
@@ -132,7 +140,8 @@ class Activity:
         if self.phase == "compacting":
             return f"Compacting the conversation · {_clock(now - self.since)}"
         if self.phase == "tool":
-            return f"Running {self.tool} · {_clock(now - self.since)} · total {total}"
+            more = f" and {len(self.running) - 1} more" if len(self.running) > 1 else ""
+            return f"Running {self.tool}{more} · {_clock(now - self.since)} · total {total}"
         if self.phase == "writing":
             return f"Writing the answer · {total}"
         if self.phase == "approval":

@@ -81,6 +81,30 @@ def test_a_running_tool_is_never_called_stuck():
     assert a.stall(now=9000, limit=90) is None, "waiting for the user is not a stall"
 
 
+def test_a_tool_that_still_runs_beside_a_finished_one_is_not_stuck():
+    """Claude starts several tools at once: a Bash call done in a second, a headless build of minutes."""
+    a = activity.Activity()
+    a.start(now=0)
+    a.on_event({"kind": "tool_use", "id": "b", "name": "Bash", "input": {}}, now=1)
+    a.on_event({"kind": "tool_use", "id": "h", "name": "mcp__plugin_freecad_freecad__run_headless"}, now=2)
+    a.on_event({"kind": "tool_use", "id": "c", "name": "mcp__plugin_freecad_freecad__check_print"}, now=3)
+    assert a.describe(now=4) == "Running check_print and 2 more · 0:01 · total 0:04"
+    a.on_event({"kind": "tool_result", "id": "b"}, now=4)
+    a.on_event({"kind": "rate_limit"}, now=4)
+    a.on_event({"kind": "tool_result", "id": "c"}, now=5)
+    assert a.describe(now=202) == "Running run_headless · 3:20 · total 3:22"
+    assert a.stall(now=1000, limit=120) is None
+    a.on_event({"kind": "tool_result", "id": "h"}, now=1000)
+    assert a.describe(now=1001).startswith("Starting the next step")
+    assert a.stall(now=1121, limit=120), "silence from Claude itself is still reported"
+    a.on_event({"kind": "tool_use", "id": "x", "name": "Bash"}, now=1130)
+    a.on_event({"kind": "result"}, now=1131)                  # stopped: its result never comes
+    a.start(now=1200)
+    a.on_event({"kind": "tool_use", "id": "y", "name": "Read"}, now=1201)
+    a.on_event({"kind": "tool_result", "id": "y"}, now=1202)
+    assert a.phase == "starting"
+
+
 def think(a, step, now):
     return a.on_event({"kind": "thinking_delta", "text": "", "step": step}, now=now)
 
@@ -263,3 +287,13 @@ def test_the_conversation_list_does_not_draw_with_a_painter_that_is_not_active()
     source = (addon / "panel/widgets.py").read_text()
     paint = source[source.index("class _ConversationDelegate"):source.index("def sizeHint")]
     assert paint.index("painter.isActive()") < paint.index("painter.save()")
+
+
+def test_the_addon_does_not_wrap_freecads_own_windows():
+    """PySide leaves a mark on every widget Python touches; on FreeCAD's start page that mark outlives Python
+    and FreeCAD aborts on quit. Windows are switched with FreeCAD's own setActiveWindow."""
+    from pathlib import Path
+
+    addon = Path(__file__).resolve().parents[2] / "plugin/addon/ClaudeBridge"
+    for path in addon.rglob("*.py"):
+        assert "subWindowList" not in path.read_text(encoding="utf-8"), path

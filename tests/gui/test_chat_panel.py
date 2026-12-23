@@ -134,3 +134,17 @@ p.send("make the rim finer")
     messages = sent(panel)
     assert len(messages) == 1 and "make the rim finer" in messages[0] and "Model a green car" in messages[0]
     assert py(PANEL + "_result = p.store.active(p.current_key)['parent']") == LOST
+
+
+def test_a_model_from_the_chat_list_comes_to_the_front(panel):
+    client.call("document", {"action": "new", "name": "PanelOther"})
+    try:
+        front = "_result = [App.ActiveDocument.Name, Gui.ActiveDocument.Document.Name]"
+        assert py("App.setActiveDocument('PanelOther')\nGui.setActiveDocument('PanelOther')\n" + front) \
+            == ["PanelOther", "PanelOther"]
+        py(PANEL + f"p._bring_up(App.getDocument({DOC!r}))")
+        time.sleep(0.3)
+        assert py(front + f"\n_result.append(Gui.getMainWindow().getActiveWindow() == "
+                          f"Gui.getDocument({DOC!r}).ActiveView)")[:2] == [DOC, DOC]
+    finally:
+        client.call("document", {"action": "close", "name": "PanelOther", "force": True})
