@@ -27,6 +27,15 @@ def child_env() -> dict[str, str]:
     return clean_child_env(dict(os.environ), App.getHomePath(), os.path.join(App.getUserAppDataDir(), "Mod"))
 
 
+def _end_later(proc: Any, ms: int, end: Any) -> None:
+    """Call `end` (proc.kill or proc.terminate) in `ms` if the process still runs. The timer belongs to the
+    process and goes with it: a plain singleShot touched processes Qt had already deleted."""
+    timer = QtCore.QTimer(proc)
+    timer.setSingleShot(True)
+    timer.timeout.connect(lambda: proc.state() != QtCore.QProcess.NotRunning and end())
+    timer.start(ms)
+
+
 def open_in_desktop(session_id: str, cwd: str, done: Any, parent: Any = None) -> str | None:
     """Hand a Claude Code session to the Claude Desktop app. Returns an error at once, or None and later
     calls done(error or None) with what Claude Code answered (it runs in a pseudo-terminal, see
@@ -65,7 +74,7 @@ def open_in_desktop(session_id: str, cwd: str, done: Any, parent: Any = None) ->
     proc.finished.connect(finished)
     proc.errorOccurred.connect(failed)
     proc.start()
-    QtCore.QTimer.singleShot(60000, lambda: proc.state() != QtCore.QProcess.NotRunning and proc.kill())
+    _end_later(proc, 60000, proc.kill)
     return None
 
 
@@ -97,7 +106,7 @@ def probe_info(done: Any, parent: Any = None) -> bool:
         done(info)
         if proc.state() != QtCore.QProcess.NotRunning:
             proc.closeWriteChannel()
-            QtCore.QTimer.singleShot(3000, lambda: proc.state() != QtCore.QProcess.NotRunning and proc.kill())
+            _end_later(proc, 3000, proc.kill)
 
     def read() -> None:
         for ev in parser.feed(bytes(proc.readAllStandardOutput())):
@@ -329,8 +338,7 @@ class ClaudeSession(QtCore.QObject):
         if not self.running():
             return
         self.proc.closeWriteChannel()
-        proc = self.proc
-        QtCore.QTimer.singleShot(5000, lambda: proc.state() != QtCore.QProcess.NotRunning and proc.terminate())
+        _end_later(self.proc, 5000, self.proc.terminate)
 
     def _on_stdout(self) -> None:
         for ev in self.parser.feed(bytes(self.proc.readAllStandardOutput())):

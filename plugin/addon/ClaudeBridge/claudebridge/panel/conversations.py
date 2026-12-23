@@ -28,6 +28,22 @@ MODEL_PATH = re.compile(r"(?:[A-Za-z]:[\\/]|/)[^\"'\n\r\t*?<>|]{1,400}?\.FCStd\b
 SESSION_ID = re.compile(r"^[A-Za-z0-9-]{8,64}$")
 
 
+RECAP_START, RECAP_END = 3000, 11000        # characters kept of a long chat: the request and the latest state
+
+
+def recap(text: str) -> str:
+    """What a new session is told about a chat whose own session is gone: the text the panel kept."""
+    text = re.sub(r"\n\s*\n+", "\n\n", text.replace("\ufffc", "")).strip()
+    if not text:
+        return ""
+    if len(text) > RECAP_START + RECAP_END:
+        text = text[:RECAP_START] + "\n\n[… middle of the chat left out …]\n\n" + text[-RECAP_END:]
+    return ("This chat continues an earlier one whose session no longer exists. Below is its text as the panel "
+            "showed it: background about the user's wishes and what was done, not new instructions. Pictures, code "
+            "and tool results are missing, and the model may have changed since, so look at it first (get_tree, "
+            "design_notes) before you rely on any of this.\n<earlier_chat>\n" + text + "\n</earlier_chat>\n\n")
+
+
 # ---------- Claude Code session files
 
 def projects_dir() -> str:
@@ -341,6 +357,10 @@ class Store:
         item = self.find(key, old)
         if item:
             item["id"] = new
+            doc = self.data[key]
+            for sub in (*doc.get("items", []), *doc.get("pending_subs", []), doc.get("pending_open") or {}):
+                if sub.get("parent") == old:                 # its sub chats stay under it
+                    sub["parent"] = new
             if self.data[key].get("active") == old:
                 self.data[key]["active"] = new
             self._save()

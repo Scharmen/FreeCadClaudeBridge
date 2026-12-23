@@ -135,3 +135,17 @@ def test_questions_from_a_permission_request():
 def test_summaries_for_questions_and_plans():
     assert stream.permission_summary("AskUserQuestion", ASK) == "Question: Which material? / Which features?"
     assert stream.permission_summary("ExitPlanMode", {"plan": "1. Sketch\n2. Pad"}).startswith("Plan: 1. Sketch")
+
+
+def test_a_session_claude_code_no_longer_has():
+    lost = {"type": "result", "subtype": "error_during_execution", "is_error": True, "num_turns": 0,
+            "session_id": "499a325d-4569-437e-ae9f-093afd49c2d6",
+            "errors": ["No conversation found with session ID: 499a325d-4569-437e-ae9f-093afd49c2d6"]}
+    parse = stream.StreamParser().feed
+    ev = parse((json.dumps(lost) + "\n").encode())[0]
+    assert stream.session_lost(ev) and ev["errors"] == lost["errors"]
+    other = parse((json.dumps({**lost, "errors": ["Overloaded"]}) + "\n").encode())[0]
+    assert not stream.session_lost(other)
+    said = parse((json.dumps({"type": "result", "is_error": False, "num_turns": 1,
+                              "result": "No conversation found with session ID: x"}) + "\n").encode())[0]
+    assert not stream.session_lost(said)

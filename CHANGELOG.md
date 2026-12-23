@@ -28,6 +28,8 @@
 - `make_part` family `wheel`: the rim has its seat in the tyre; the two used to overlap by 150 mm³ on an 18 mm wheel.
 - Current Claude models: when the installed Claude Code still maps Opus and Sonnet to an older version, the panel's list also offers the current ones (Opus 5.6, Sonnet 5.6, Haiku 5.5, Fable 5.2) by their ID; `claude update` brings the short names up to date.
 - A zero-size arc no longer takes FreeCAD down. `Part.Arc` with three identical points makes OpenCASCADE read memory it never set, and FreeCAD ended in a segmentation fault or an abort with all open work (seen in a benchmark: a rounded edge whose radius had shrunk to 0). `run_python` now answers with an error that names the point, and Claude leaves the arc out. FreeCAD's own `Part` module is unchanged outside of the call.
+- An old chat goes on instead of failing with "Claude Code ended unexpectedly (code 1)". Claude Code deletes sessions that were not used for 30 days, and they can be deleted in Claude Desktop; the panel kept resuming the missing session, so every message in such a chat was lost. It now starts a new session, gives Claude the chat's text from the panel's own copy, and sends the message again by itself. Title and sub chats stay; a new sub chat of such a chat gets the text too.
+- Chat panel: Claude Code's own error text is shown when a turn fails without an answer, an answer without a command list no longer keeps the panel from opening at the next start, and closing Claude Code no longer logs "Internal C++ object (QProcess) already deleted".
 - CI: failed tests show up as annotations, readable without a GitHub login.
 
 ## 1.21.1 – a smoother chat panel (2026-11-08)

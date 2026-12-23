@@ -10,7 +10,7 @@ Events (dicts with a "kind" key):
   tool_use       id, name, input
   tool_result    id, is_error, summary
   permission_denied  tool, message
-  result         is_error, text, session_id, cost_usd, denials, duration_ms, num_turns, usage, model_usage
+  result         is_error, text, errors, session_id, cost_usd, denials, duration_ms, num_turns, usage, model_usage
   usage          message, model, context (tokens sent), output, thinking (per API call; see usage.py)
   rate_limit     status, type, windows {name: {utilization 0..1, resets_at, status}} (subscription)
   invalid        line (non-JSON output)
@@ -122,7 +122,8 @@ class StreamParser:
         if t == "result":
             denials = ev.get("permission_denials") or []
             return [{"kind": "result", "is_error": bool(ev.get("is_error")),
-                     "text": ev.get("result") or "", "session_id": ev.get("session_id"),
+                     "text": ev.get("result") or "", "errors": [str(e) for e in ev.get("errors") or []],
+                     "session_id": ev.get("session_id"),
                      "cost_usd": ev.get("total_cost_usd"), "subtype": sub,
                      "duration_ms": ev.get("duration_ms"), "num_turns": ev.get("num_turns"),
                      "usage": ev.get("usage") or {}, "model_usage": ev.get("modelUsage") or {},
@@ -335,6 +336,13 @@ def short_tool_name(name: str) -> str:
 
 _request_ids = itertools.count(1)
 PERMISSION_MODES = ["default", "acceptEdits", "plan", "auto", "bypassPermissions"]
+
+
+def session_lost(ev: dict[str, Any]) -> bool:
+    """True for the answer to --resume when Claude Code no longer has the session: it deletes sessions it
+    has not used for a while (30 days by default), and the user can delete them in Claude Desktop."""
+    return bool(ev.get("kind") == "result" and ev.get("is_error")
+                and any("No conversation found with session ID" in e for e in ev.get("errors") or []))
 
 
 def session_args(session_id: str | None = None, plugin_dir: str | None = None, model: str | None = None,

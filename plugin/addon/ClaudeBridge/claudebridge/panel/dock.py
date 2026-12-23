@@ -27,6 +27,7 @@ from .common import (
     _buttons,
     _doc_key,
     _info_path,
+    _load_history,
     _load_info,
     _load_usage,
     _params,
@@ -40,6 +41,7 @@ from .stream import (
     PERMISSION_MODES,
     check_init,
     parse_slash,
+    session_lost,
     short_tool_name,
     turn_summary,
 )
@@ -62,6 +64,9 @@ class ChatPanel(SidebarMixin, ApprovalsMixin, AttachmentsMixin, UpdatesMixin, Qt
         self.md_buf = ""
         self.stopping = False
         self.restart_after_turn = False
+        self.outbox: list[tuple[str, Any]] = []    # sent, but the session has not started on it yet
+        self.lost_sessions: set[str] = set()       # sessions Claude Code no longer has
+        self.recap = ""                            # what a new session is told about the lost one
         self.activity = activity.Activity()
         self.usage = _load_usage()
         self.stall_noted = False
@@ -425,6 +430,7 @@ class ChatPanel(SidebarMixin, ApprovalsMixin, AttachmentsMixin, UpdatesMixin, Qt
             self.session.blockSignals(True)
             self.session.close()
             self.session = None
+        self.outbox, self.recap = [], ""
         self.perms.clear()
         self.session_always.clear()
         self._update_approval_bar()
@@ -435,9 +441,9 @@ class ChatPanel(SidebarMixin, ApprovalsMixin, AttachmentsMixin, UpdatesMixin, Qt
         item = self.store.active(self.current_key)
         pending = self.store.pending_sub(self.current_key) if item is None else None
         main = self.store.find(self.current_key, pending["parent"]) if pending else None
-        fork = bool(main and os.path.isdir(main["cwd"]))
-        if item and os.path.isdir(item["cwd"]):
-            sid, cwd = item["id"], item["cwd"]                 # resume where the session file lives
+        fork = bool(main and os.path.isdir(main["cwd"]) and main["id"] not in self.lost_sessions)
+        if item and os.path.isdir(item["cwd"]):                # resume where the session file lives
+            sid, cwd = None if item["id"] in self.lost_sessions else item["id"], item["cwd"]
         elif main and fork:
             sid, cwd = main["id"], main["cwd"]                 # a new sub chat: the main chat's history, forked
         else:
@@ -447,6 +453,10 @@ class ChatPanel(SidebarMixin, ApprovalsMixin, AttachmentsMixin, UpdatesMixin, Qt
         session = ClaudeSession(sid, self.mode(), cwd, model=None if model == "default" else model, effort=effort,
                                 permission_mode=self.pmode_box.currentData() or None,
                                 load_plugin_dir=_params().GetBool("LoadPluginDir", True), fork=fork, parent=self)
+        self.outbox = []                                       # nothing from an earlier process is sent again
+        before = item or main
+        if before and before["id"] in self.lost_sessions:
+            self.recap = self._recap_of(before["id"])
         session.event.connect(self._on_event)
         session.ready.connect(self._on_ready)
         session.exited.connect(self._on_exited)
@@ -524,7 +534,45 @@ class ChatPanel(SidebarMixin, ApprovalsMixin, AttachmentsMixin, UpdatesMixin, Qt
             prompt += "\n\n" + usage.picture_line(pictures)
         if references and not slash:
             prompt += "\n\n" + "\n".join(references)
+        self._deliver(session, prompt, blocks)
+        self._busy(True)
+
+    def _deliver(self, session: ClaudeSession, prompt: str, blocks: Any) -> None:
+        self.outbox.append((prompt, blocks))
+        if self.recap and not prompt.startswith("/"):
+            prompt, self.recap = self.recap + prompt, ""
         session.send_user(prompt, blocks=blocks)
+
+    @staticmethod
+    def _recap_of(sid: str) -> str:
+        kept = QtGui.QTextDocument()
+        kept.setHtml(_load_history(f"session:{sid}"))
+        return conversations.recap(kept.toPlainText())
+
+    def _recover_lost_session(self, sid: str) -> None:
+        """Claude Code no longer has this chat's session: go on in a new one that gets the chat's text from
+        the panel's own copy, and send what was waiting again."""
+        debuglog.log("session_lost", session=sid)
+        recap = self._recap_of(sid)
+        outbox, held = self.outbox, getattr(self, "_after_compact", None)
+        self.lost_sessions.add(sid)
+        self._close_session()
+        self._note("Claude Code no longer has the session of this chat (it deletes chats that were not used for "
+                   "30 days, unless set otherwise). " + ("Claude goes on with the text of the chat kept in FreeCAD; "
+                                                        "earlier pictures and code are gone." if recap
+                                                        else "Claude starts afresh on the open model."))
+        if getattr(self, "compacting", False):       # a sub chat was about to compact its main chat: nothing left to
+            self.compacting = False
+            self._after_compact = None
+            if held:
+                self.attachments = held[1]
+                self.send(held[0], echo=False)
+                return
+        session = self._ensure_session()
+        if session is None:
+            return
+        for prompt, blocks in outbox:
+            self._deliver(session, prompt, blocks)
         self._busy(True)
 
     def _reset_placeholder(self) -> None:
@@ -560,7 +608,7 @@ class ChatPanel(SidebarMixin, ApprovalsMixin, AttachmentsMixin, UpdatesMixin, Qt
             self._show_usage()
         elif name == "help":
             names = [f"/{n} — {d}" for n, d in LOCAL_COMMANDS]
-            names += [f"/{c.get('name')} — {c.get('description', '')}" for c in self.info.get("commands", [])]
+            names += [f"/{c.get('name')} — {c.get('description', '')}" for c in self.info.get("commands") or []]
             self._append("<div style='color:#666'>" + "<br>".join(html.escape(n) for n in names) + "</div>")
         else:
             return False
@@ -646,7 +694,7 @@ class ChatPanel(SidebarMixin, ApprovalsMixin, AttachmentsMixin, UpdatesMixin, Qt
 
     def _apply_info(self, info: dict[str, Any]) -> None:
         cmds = LOCAL_COMMANDS + [(c.get("name", ""), c.get("description", ""))
-                                 for c in info.get("commands", []) if c.get("name")
+                                 for c in info.get("commands") or [] if c.get("name")
                                  and not c["name"].startswith("__")]
         self.input.set_commands(cmds)
         for box in (self.model_box, self.effort_box, self.pmode_box):
@@ -765,6 +813,9 @@ class ChatPanel(SidebarMixin, ApprovalsMixin, AttachmentsMixin, UpdatesMixin, Qt
         kind = ev.get("kind")
         if kind not in ("text_delta", "thinking_delta"):
             debuglog.log("event", **{k: v for k, v in ev.items() if k != "content"})
+        if session_lost(ev) and self.session and self.session.session_id:
+            self._recover_lost_session(self.session.session_id)
+            return
         if kind == "init" and self.activity.phase == "idle":   # a queued message got a turn of its own
             self._begin_turn()
             self._busy(True)
@@ -784,6 +835,7 @@ class ChatPanel(SidebarMixin, ApprovalsMixin, AttachmentsMixin, UpdatesMixin, Qt
             self.think_open = False
         if kind == "init":
             sid = ev.get("session_id")
+            self.outbox = []
             if sid:
                 item = self.store.active(self.current_key)
                 if item is None:
@@ -860,8 +912,8 @@ class ChatPanel(SidebarMixin, ApprovalsMixin, AttachmentsMixin, UpdatesMixin, Qt
 
     def _finish_turn(self, ev: dict[str, Any]) -> None:
         interrupted = self.stopping and ev.get("is_error")
-        if ev.get("is_error") and ev.get("text") and not interrupted:
-            self._note(str(ev["text"]), error=True)
+        if ev.get("is_error") and not interrupted and (ev.get("text") or ev.get("errors")):
+            self._note(str(ev.get("text") or "; ".join(ev["errors"]))[:600], error=True)
         if interrupted:
             self._note("Stopped.")
         if self._working():          # queued messages follow
@@ -910,7 +962,7 @@ class ChatPanel(SidebarMixin, ApprovalsMixin, AttachmentsMixin, UpdatesMixin, Qt
             return False
         pending = self.store.pending_sub(self.current_key)
         main = self.store.find(self.current_key, pending["parent"]) if pending else None
-        return bool(main and os.path.isdir(main["cwd"]))
+        return bool(main and os.path.isdir(main["cwd"]) and main["id"] not in self.lost_sessions)
 
     def _maybe_compact(self, interrupted: bool) -> None:
         """Long chats re-read their whole history with every request. Past chat.compact_at_k the panel asks

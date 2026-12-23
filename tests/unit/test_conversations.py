@@ -255,3 +255,22 @@ def test_prepared_sub_chats_of_a_deleted_main_chat_go_with_it(tmp_path):
     store.add_pending_sub("k", "main-1", {"name": "Roof", "label": "Roof"})
     store.remove("k", "main-1")
     assert store.pending_subs("k") == []
+
+
+def test_a_new_session_id_keeps_the_sub_chats(tmp_path):
+    store = conv.Store(tmp_path)
+    store.add("doc:/a.FCStd", "main", "Car", "/a")
+    store.add("doc:/a.FCStd", "sub", "", "/a", parent="main", part={"name": "Wheel", "label": "Wheel"})
+    store.start_sub("doc:/a.FCStd", "main", {"name": "Body", "label": "Body"})
+    store.replace("doc:/a.FCStd", "main", "fresh")
+    assert store.find("doc:/a.FCStd", "sub")["parent"] == "fresh"
+    assert store.pending_sub("doc:/a.FCStd")["parent"] == "fresh"
+
+
+def test_recap_of_a_chat_whose_session_is_gone():
+    assert conv.recap("  \n") == ""
+    short = conv.recap("🧑 You\nMake a car\n\n\n\n￼Claude: done")
+    assert "Make a car\n\nClaude: done" in short and "get_tree" in short
+    long = conv.recap("FIRST WISH " + "x" * 50000 + " LAST ANSWER")
+    assert len(long) < 16000
+    assert "FIRST WISH" in long and "LAST ANSWER" in long and "left out" in long
