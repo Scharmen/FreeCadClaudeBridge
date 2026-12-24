@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+- Print guide: a wheel is never glued. When the model had its own axle bore, the steps of the kit said "Put TyreRR in its place and glue it" and left the axle out. They now say to slide the axle through and press the wheel on; other moving parts are put in place so that they can turn.
+- The bores fit the axle that is printed. An axle thicker than 3 mm got bores for a 3 mm one, so a wheel without its own bore could not go on.
+- Every step shows its part: when the usual view hides it (tail lamps, exhausts, wheels on the far side), the picture turns to a side where it can be seen.
+- Dark grey is called dark grey. Tinted glass (`#2b3640`) was "Green" in the guide and the plate names.
+
 ## 1.23.1 – the sign-in window opens for every login error
 
 - "Failed to authenticate: this login reached its time limit and cannot be renewed" was shown in the chat instead of opening the sign-in window: the panel only knew some of Claude Code's wordings. It now goes by the mark Claude Code puts on such an answer (`authentication_failed`), whatever the words are.

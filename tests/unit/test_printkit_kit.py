@@ -120,3 +120,18 @@ def test_the_guide_has_a_sentence_for_every_kind_of_joint():
     for kind, word in (("peg", "peg"), ("pocket", "pocket"), ("seat", "seat"), ("dowel", "pin"), ("glue", "Glue")):
         lines = plan.step_lines(t, "lamp", [{"a": "body", "b": "lamp", "type": kind, "count": 1}], {"body"}, name, {}, set())
         assert len(lines) == 1 and word in lines[0] and "Lamp" in lines[0] and "Body" in lines[0], lines
+
+
+def test_a_wheel_is_never_glued():
+    name = {"rim": "Rim", "tyre": "Tyre"}
+    bored = {"type": "through", "axle": "AxleF", "hub": [], "pieces": ["rim"]}           # its own bore: nothing to cut
+    for lang, no_glue, word in (("en", "o not glue", "turn"), ("de", "icht kleben", "dreh")):
+        t = plan.TEXT[lang]
+        done: set[str] = set()
+        lines = plan.step_lines(t, "rim", [], {"body"}, name, {"rim": bored}, done)
+        assert len(lines) == 2 and "AxleF" in lines[0] and "AxleF" in lines[1] and no_glue in lines[1], lines
+        assert len(plan.step_lines(t, "rim", [], {"body"}, name, {"rim": bored}, done)) == 1, "the axle goes in once"
+        for spin in ({"type": "none", "hub": []}, {"type": "stub", "host": "Body", "hub": ["other"]}):
+            lines = plan.step_lines(t, "tyre", [], {"body"}, name, {"tyre": spin}, set())
+            assert len(lines) == 1 and "Tyre" in lines[0] and no_glue in lines[0] and word in lines[0], lines
+    assert "glue it" in plan.step_lines(plan.TEXT["en"], "rim", [], {"body"}, name, {}, set())[0], "a fixed part still is"

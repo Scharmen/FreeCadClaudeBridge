@@ -147,6 +147,29 @@ _result = guide.build(report, {str(tmp_path / 'kit')!r}, {str(tmp_path / 'en.pdf
     assert Path(r).read_bytes()[:4] == b"%PDF"
 
 
+def test_a_step_shows_its_part_from_a_side_where_it_can_be_seen(tmp_path):
+    r = py(f"""
+import json, os
+from claudebridge.printkit import guide
+def box(name, x0, y0, z0, x1, y1, z1, color):
+    s = Part.makeBox(x1 - x0, y1 - y0, z1 - z0, App.Vector(x0, y0, z0))
+    verts, tris = s.tessellate(0.1)
+    json.dump({{"verts": [list(v) for v in verts], "tris": tris, "color": color}}, open(os.path.join({str(tmp_path)!r}, name), "w"))
+    return {{"id": name, "preview": name}}
+pieces = [box("body", 0, 0, 0, 100, 40, 30, "#0a5a2b"), box("lamp", -2, 10, 10, 0, 20, 20, "#ffffff"),
+          box("exhaust", 100, 10, 5, 104, 20, 12, "#c8141a")]
+views = guide.Views({str(tmp_path)!r}, pieces)
+out = {{}}
+for p in ("lamp", "exhaust"):
+    seen, whole = views.best({{"body", p}}, {{p}}).visible({{"body", p}}, {{p}})
+    out[p] = seen / whole
+first = views.first.visible({{"body", "exhaust"}}, {{"exhaust"}})
+_result = {{"share": out, "first": first[0], "lamp_uses_first": views.best({{"body", "lamp"}}, {{"lamp"}}) is views.first}}
+""")
+    assert r["share"]["lamp"] > 0.5 and r["share"]["exhaust"] > 0.5
+    assert r["first"] == 0 and r["lamp_uses_first"] is True, "the usual side stays when the part shows there"
+
+
 def test_the_button_is_in_the_menu_and_toolbar_of_a_normal_workbench():
     r = py("""
 import FreeCADGui as G

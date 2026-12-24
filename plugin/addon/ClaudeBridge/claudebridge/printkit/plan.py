@@ -25,6 +25,7 @@ NAMED = [("#000000", "Schwarz", "Black"), ("#ffffff", "Weiss", "White"), ("#8080
          ("#0a5a2b", "Gruen", "Green"), ("#22b14c", "Hellgruen", "Light green"), ("#1450c8", "Blau", "Blue"),
          ("#7ec8f0", "Hellblau", "Light blue"), ("#f0d214", "Gelb", "Yellow"), ("#f07814", "Orange", "Orange"),
          ("#8c5a28", "Braun", "Brown"), ("#d264c8", "Pink", "Pink"), ("#6e28b4", "Lila", "Purple")]
+NEUTRAL = [*NAMED[:4], ("#3c3f44", "Dunkelgrau", "Dark grey")]
 SAME_COLOR = 40.0
 
 
@@ -48,7 +49,10 @@ def _distance(a: str, b: str) -> float:
 
 
 def color_name(color: str, lang: str = "de") -> str:
-    best = min(NAMED, key=lambda row: _distance(row[0], color))
+    rgb = _rgb(color)
+    tint = max(rgb) - min(rgb)
+    hardly_tinted = tint < 40 and tint <= 0.45 * max(rgb)         # by distance alone, tinted glass was "green"
+    best = min(NEUTRAL if hardly_tinted else NAMED, key=lambda row: _distance(row[0], color))
     return best[1] if lang == "de" else best[2]
 
 
@@ -364,22 +368,24 @@ def together_lines(t: dict[str, str], moving: list[dict[str, Any]]) -> list[str]
             if axle not in seen:
                 seen.add(axle)
                 out.append(t["axle_in"].format(axle=axle))
-            out.append(t["add_axle"].format(a=name, axle=axle))
+            out.append(t["axle_on" if m.get("bored") else "add_axle"].format(a=name, axle=axle))
     return out
 
 
 def step_lines(t: dict[str, str], piece: str, joints: list[dict[str, Any]], built: set[str], name: dict[str, str],
                moving: dict[str, dict[str, Any]], axles_done: set[str]) -> list[str]:
-    """What the guide says for adding one piece. Only the hub of a moving part goes on the axle."""
+    """What the guide says for adding one piece. Only the hub of a moving part goes on the axle; nothing that
+    moves is ever glued to stay in place."""
     out = []
     spin = moving.get(piece)
-    if spin and piece in spin.get("hub", ()):
+    if spin and (piece in spin.get("hub", ()) or not spin.get("hub")):
         if spin["type"] == "through":
             axle = spin.get("axle", "")
             if axle not in axles_done:
                 axles_done.add(axle)
                 out.append(t["axle_in"].format(axle=axle))
-            out.append(t["add_axle"].format(a=name[piece], axle=axle))
+            pressed = spin.get("hub") and not spin.get("bored")
+            out.append(t["add_axle" if pressed else "axle_on"].format(a=name[piece], axle=axle))
         elif spin["type"] == "stub":
             out.append(t["add_stub"].format(a=name[piece], host=spin.get("host", "")))
     for j in joints:
@@ -388,7 +394,7 @@ def step_lines(t: dict[str, str], piece: str, joints: list[dict[str, Any]], buil
             continue
         key = "add_" + j["type"] if "add_" + j["type"] in t else "add_glue"
         out.append(t[key].format(n=j.get("count", 1), a=name[other], b=name[piece]))
-    return out or [t["add_loose"].format(b=name[piece])]
+    return out or [t["add_turning" if spin else "add_loose"].format(b=name[piece])]
 
 
 TEXT: dict[str, dict[str, str]] = {
@@ -409,6 +415,8 @@ TEXT: dict[str, dict[str, str]] = {
            "add_glue": "Klebe {b} an {a}.", "add_peg": "Drücke {b} mit dem Zapfen in {a}; er passt nur in einer Lage. Kein Kleber nötig, ein Tropfen hält es dauerhaft.",
            "add_pocket": "Drücke {b} in die Tasche in {a}.", "add_seat": "Setze {b} in den Sitz in {a}; die Form hält es. Ein Tropfen Kleber, falls es locker sitzt.", "add_loose": "Setze {b} an seinen Platz und klebe es fest.",
            "add_axle": "Drücke {a} stramm auf das Ende von {axle}. Die Achse dreht sich mit, das Rad läuft frei. Nicht kleben.",
+           "axle_on": "Stecke {a} auf das Ende von {axle}. Nicht kleben: Das Teil muss sich drehen.",
+           "add_turning": "Setze {b} so an seinen Platz, dass es sich drehen kann. Nicht kleben.",
            "axle_in": "Schiebe {axle} durch die Bohrungen; sie soll sich frei drehen.",
            "dry_fit": "Setze alles zuerst ohne Kleber zusammen. So siehst du, in welcher Reihenfolge die Teile am besten passen, bevor etwas fest ist.",
            "add_stub": "Stecke die Steckachse durch {a} in {host}. Sie sitzt stramm, das Teil dreht sich frei. Nicht kleben.",
@@ -440,6 +448,8 @@ TEXT: dict[str, dict[str, str]] = {
            "add_glue": "Glue {b} to {a}.", "add_peg": "Press {b} with its peg into {a}; it fits one way only. No glue needed, a drop makes it permanent.",
            "add_pocket": "Press {b} into its pocket in {a}.", "add_seat": "Put {b} into its seat in {a}; the shape holds it. A drop of glue if it sits loose.", "add_loose": "Put {b} in its place and glue it.",
            "add_axle": "Press {a} firmly onto the end of {axle}. The axle turns with it, the wheel runs freely. Do not glue.",
+           "axle_on": "Put {a} onto the end of {axle}. Do not glue it: it has to turn.",
+           "add_turning": "Put {b} in its place so that it can turn. Do not glue it.",
            "axle_in": "Slide {axle} through the bores; it should turn freely.",
            "dry_fit": "Put everything together without glue first. You will see which order works best before anything is fixed.",
            "add_stub": "Push the axle pin through {a} into {host}. It sits tight, the part turns freely. Do not glue.",

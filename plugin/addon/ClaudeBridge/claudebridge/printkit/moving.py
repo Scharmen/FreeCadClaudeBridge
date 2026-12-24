@@ -43,14 +43,17 @@ def _plan_moving(pieces: list[Piece], items: list[Item], moving: list[dict[str, 
         start[i] = lo if inward[i] > 0 else hi      # the face looking into the model
         far = V(center)
         far[i] = hi if inward[i] > 0 else lo
+        axle_name = rotor.get("axle")
         d = max(2.0, min(lim["axle_d"], 0.35 * size))
+        if axle_name in by_name:                     # the bores have to fit the axle that gets printed
+            box = by_name[axle_name].box
+            d = max(d, min(box.XLength, box.YLength, box.ZLength))
         free_d, press_d = d + lim["free_gap"], d + lim["press_gap"]
         entry: dict[str, Any] = {"objects": sorted({n for p in parts for n in p.labels}), "pieces": [p.id for p in parts], "hub": [],
                                  "axis": rotor["axis"], "axle_d": round(d, 2), "free_d": round(free_d, 2),
                                  "press_d": round(press_d, 2), "center": [center.x, center.y, center.z]}
         width = hi - lo
         through = far - inward * (width + 2)
-        axle_name = rotor.get("axle")
         if axle_name and axle_name in by_name:
             axle = by_name[axle_name]
             entry["type"] = "through"
@@ -66,13 +69,18 @@ def _plan_moving(pieces: list[Piece], items: list[Item], moving: list[dict[str, 
                     if p.rotor is None and p.shape is not None and _bbox_near(p.box, bore.BoundBox, 0):
                         if p.shape.common(bore).Volume > 1e-3:
                             p.cuts.append(bore)
-                done_axles[axle_name] = {"length": length, "d": max(d, min(box.XLength, box.YLength, box.ZLength))}
+                done_axles[axle_name] = {"length": length, "d": d}
                 axles.append({"kind": "plain", **done_axles[axle_name], "label": axle.label})
             hub = Part.makeCylinder(press_d / 2, width + 4, through, inward)
             for p in parts:
                 if p.shape is not None and p.shape.common(hub).Volume > 1e-3:
                     p.cuts.append(hub)
                     entry["hub"].append(p.id)
+            if not entry["hub"]:                     # the model has its own bore: the part next to the axle carries
+                line = Part.makeLine(center - direction * length, center + direction * length)
+                solid = [p for p in parts if p.shape is not None]
+                entry["bored"] = True
+                entry["hub"] = [min(solid, key=lambda p: p.shape.distToShape(line)[0]).id] if solid else []
         else:
             reach = start + inward * max(model_center.distanceToPoint(start) * 2, 1.0)
             best = None

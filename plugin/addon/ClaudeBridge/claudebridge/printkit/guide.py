@@ -84,6 +84,56 @@ class Scene:
         return img
 
 
+    def visible(self, shown: set[str], new: set[str]) -> tuple[int, int]:
+        """Pixels of the new pieces that show among everything built, and those they would have alone."""
+        return self._count(shown, new), self._count(new, new)
+
+    def _count(self, shown: set[str], new: set[str]) -> int:
+        w, h = 360, 184
+        img = QtGui.QImage(w, h, QtGui.QImage.Format_Grayscale8)
+        img.fill(255)
+        scale = min(w / max(self.hi[0] - self.lo[0], 1e-6), h / max(self.hi[1] - self.lo[1], 1e-6))
+        cx, cy = (self.lo[0] + self.hi[0]) / 2, (self.lo[1] + self.hi[1]) / 2
+        paint = QtGui.QPainter(img)
+        for _depth, pid, pts, _color in self.tris:
+            if pid in shown:
+                q = QtGui.QColor(0, 0, 0) if pid in new else QtGui.QColor(255, 255, 255)
+                paint.setPen(q)
+                paint.setBrush(q)
+                paint.drawPolygon(QtGui.QPolygonF([QtCore.QPointF(w / 2 + (x - cx) * scale, h / 2 - (y - cy) * scale)
+                                                   for x, y in pts]))
+        paint.end()
+        return bytes(img.constBits()).count(0)
+
+
+class Views:
+    """The model from several sides. A step keeps the usual side unless its new piece is hidden there."""
+
+    ANGLES = ((215, 24), (325, 24), (145, 24), (35, 24), (215, -24), (35, -24))
+
+    def __init__(self, folder: str, pieces: list[dict[str, Any]]) -> None:
+        self.folder, self.pieces = folder, pieces
+        self.scenes: dict[tuple[float, float], Scene] = {}
+        self.first = self._scene(self.ANGLES[0])
+
+    def _scene(self, angle: tuple[float, float]) -> Scene:
+        if angle not in self.scenes:
+            _spin()
+            self.scenes[angle] = Scene(self.folder, self.pieces, angle)
+        return self.scenes[angle]
+
+    def best(self, shown: set[str], new: set[str]) -> Scene:
+        pick, most = self.first, 0
+        for angle in self.ANGLES:
+            scene = self._scene(angle)
+            seen, alone = scene.visible(shown, new)
+            if seen and seen >= 0.5 * alone:
+                return scene
+            if seen > most:
+                pick, most = scene, seen
+        return pick
+
+
 class Doc:
     """Pages of text and pictures."""
 
@@ -163,13 +213,13 @@ def build(report: dict[str, Any], folder: str, path: str) -> str:
     prints = report.get("prints", [])
     name = {p["id"]: p["objects"][0] for p in prints}
     bodies = {p["id"]: set(p["pieces"]) for p in prints}
-    scene = Scene(folder, pieces) if pieces else None
+    views = Views(folder, pieces) if pieces else None
     moving_of = {pid: m for m in report.get("moving", []) for pid in m.get("pieces", [])}
     try:
         doc.text(t["title"].format(name=report["name"]), 42, True, 26)
         doc.text(f"{t['printer']}: {report['printer'].get('name', '')}", 24)
-        if scene:
-            doc.picture(scene.image((1000, 620)), 620)
+        if views:
+            doc.picture(views.first.image((1000, 620)), 620)
         whole = report.get("whole")
         doc.text(t["contents"], 28, True)
         if whole:
@@ -236,6 +286,7 @@ def build(report: dict[str, Any], folder: str, path: str) -> str:
                     lines = plan.step_lines(t, pid, report.get("joints", []), built, name, moving_of, axles_done)
                 built.add(pid)
                 shown = set().union(*(bodies[i] for i in built))
+                scene = views.best(shown, bodies[pid]) if n else views.first
                 doc.picture(scene.image((900, 460), shown, bodies[pid]), 400)
                 for line in lines:
                     doc.text(line, 22, gap=8)

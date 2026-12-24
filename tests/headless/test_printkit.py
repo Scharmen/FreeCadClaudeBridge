@@ -283,6 +283,25 @@ MOVING = [{"objects": ["Tyre_" + n, "Rim_" + n], "axis": "y", "axle": "Axle_F"} 
     assert r["axles"]["count"] == 1 and not any("Axle_F" in p["objects"] for p in r["pieces"])
 
 
+def test_the_bores_fit_an_axle_that_is_thicker_than_usual(cmd, tmp_path):
+    extra = """
+d = App.openDocument(WORK + "/car.FCStd")
+ax = d.addObject("Part::Feature", "Axle_F")
+ax.Shape = Part.makeCylinder(2.5, 61, V(20, -30.5, 12), V(0, 1, 0))
+hole = Part.makeCylinder(2.6, 100, V(20, -50, 12), V(0, 1, 0))
+d.Rim_FR.Shape = d.Rim_FR.Shape.cut(hole)
+d.save()
+App.closeDocument(d.Name)
+COLORS["Axle_F"] = "#808080"
+MOVING = [{"objects": ["Tyre_" + n, "Rim_" + n], "axis": "y", "axle": "Axle_F"} for n in ("FL", "FR")]
+"""
+    r = run(cmd, tmp_path, extra=extra)
+    assert r["axles"]["items"][0]["d"] == pytest.approx(5.0, abs=0.01)
+    for wheel in r["moving"]:
+        assert wheel["axle_d"] == pytest.approx(5.0, abs=0.01)
+        assert wheel["press_d"] == pytest.approx(5.1, abs=0.01) and wheel["free_d"] == pytest.approx(5.4, abs=0.01)
+
+
 def _part_names(path):
     return zipfile.ZipFile(path).read("Metadata/model_settings.config").decode()
 

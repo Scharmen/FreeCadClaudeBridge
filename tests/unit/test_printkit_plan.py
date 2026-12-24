@@ -30,6 +30,10 @@ def test_limits_follow_the_process():
 def test_colour_names_and_groups():
     assert plan.color_name("#0A5A2B", "de") == "Gruen"
     assert plan.color_name("#141416", "en") == "Black"
+    assert plan.color_name("#2b3640", "en") == "Dark grey", "tinted glass, not green"
+    assert plan.color_name("#2b3640", "de") == "Dunkelgrau"
+    assert plan.color_name("#33542b", "en") == "Green" and plan.color_name("#b4b6ba", "en") == "Silver"
+    assert plan.color_name("#f2f4f2", "en") == "White" and plan.color_name("#6e0a0e", "en") == "Dark red"
     groups = plan.group_colors({"a": "#0A5A2B", "b": "#0B5C2C", "c": "#C8141A"})
     assert groups["a"] == groups["b"] != groups["c"], "nearly the same colour is one filament"
 
