@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.23.2 – print guide: wheels turn, nothing hidden
 
 - Print guide: a wheel is never glued. When the model had its own axle bore, the steps of the kit said "Put TyreRR in its place and glue it" and left the axle out. They now say to slide the axle through and press the wheel on; other moving parts are put in place so that they can turn.
 - The bores fit the axle that is printed. An axle thicker than 3 mm got bores for a 3 mm one, so a wheel without its own bore could not go on.
