@@ -23,7 +23,11 @@ Each built from a few sentences in the chat panel (renders of the real files):
 
 You need **[FreeCAD](https://www.freecad.org/downloads.php) 1.0+** and **[Claude Desktop](https://claude.ai/download)**, signed in (on Linux, [Claude Code](https://claude.com/claude-code) is enough).
 
-**Double-click:** [Install FreeCAD Claude.command](installer/Install%20FreeCAD%20Claude.command) (macOS; first time: right-click → *Open*) or [Install FreeCAD Claude.cmd](installer/Install%20FreeCAD%20Claude.cmd) (Windows). **Or one line:**
+**Download the installer and open it:** [macOS](https://github.com/Scharmen/FreeCadClaudeBridge/releases/download/v1.23.1/FreeCAD-Claude-Installer-macOS.dmg) · [Windows](https://github.com/Scharmen/FreeCadClaudeBridge/releases/download/v1.23.1/FreeCAD-Claude-Installer-Windows.cmd) · [Linux](https://github.com/Scharmen/FreeCadClaudeBridge/releases/download/v1.23.1/FreeCAD-Claude-Installer-Linux.sh) (run it with `sh`). It always installs the current version.
+
+**macOS blocks it the first time**, because it is not signed by Apple: double-click *Install FreeCAD Claude* in the disk image, close the warning, then choose *System Settings → Privacy & Security → Open Anyway* and confirm. On macOS 14 and older, right-click → *Open* is enough.
+
+**Or one line:**
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/Scharmen/FreeCadClaudeBridge/main/install.sh | sh
