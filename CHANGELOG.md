@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased – print kits that plug together, with few filament changes
+## 1.24.0 – print kits that plug together, with few filament changes
 
 - The kit is split by what it costs. For every colour next to a print the export weighs printing it in (filament changes, counted layer by layer) against a part that plugs in (handling, 25 minutes a part, 40 for one under 8 mm). It used to put as many colours into one print as the printer has slots, which changed filament on most layers. Measured on four models, filament changes as one print and as the kit: dollhouse 1238 to 24, toy car 372 to 38, play board 567 to 0, Tonie house 91 to 1.
 - Every plate has one main colour, so the printer does not change filament between parts.

@@ -1,3 +1,3 @@
 """FreeCAD × Claude Code bridge: MCP server, client and installer."""
 
-__version__ = "1.23.2"
+__version__ = "1.24.0"
