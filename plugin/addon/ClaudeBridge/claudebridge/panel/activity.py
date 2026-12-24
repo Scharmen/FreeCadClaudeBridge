@@ -7,6 +7,7 @@ from __future__ import annotations
 
 from typing import Any
 
+from . import sources
 from .stream import short_tool_name
 from .usage import short
 
@@ -20,6 +21,11 @@ def _clock(seconds: float) -> str:
     return f"{s // 60}:{s % 60:02d}"
 
 
+def _doing(ev: dict[str, Any]) -> str:
+    name = short_tool_name(ev.get("name", "?"))
+    return sources.doing(name, ev.get("input") or {}) or f"Running {name}"
+
+
 class Activity:
     def __init__(self) -> None:
         self.started = 0.0
@@ -27,7 +33,7 @@ class Activity:
         self.phase = "idle"            # starting, thinking, writing, tool, approval, retrying, idle
         self.since = 0.0
         self.tool = ""
-        self.running: dict[str, tuple[str, float]] = {}   # tools without a result yet: name and start
+        self.running: dict[str, tuple[str, float]] = {}   # tools without a result yet: what they do, start
         self.tokens = 0                # estimate for the thinking block in progress (sum of its steps)
         self.retry: dict[str, Any] = {}
         self.retry_at = 0.0
@@ -93,7 +99,7 @@ class Activity:
         elif kind in ("text_delta", "text"):
             self._set("writing", now)
         elif kind == "tool_use":
-            self.running[str(ev.get("id"))] = (short_tool_name(ev.get("name", "?")), now)
+            self.running[str(ev.get("id"))] = (_doing(ev), now)
             self._show_running(now)
         elif kind == "tool_result":
             self.running.pop(str(ev.get("id")), None)
@@ -141,7 +147,7 @@ class Activity:
             return f"Compacting the conversation · {_clock(now - self.since)}"
         if self.phase == "tool":
             more = f" and {len(self.running) - 1} more" if len(self.running) > 1 else ""
-            return f"Running {self.tool}{more} · {_clock(now - self.since)} · total {total}"
+            return f"{self.tool}{more} · {_clock(now - self.since)} · total {total}"
         if self.phase == "writing":
             return f"Writing the answer · {total}"
         if self.phase == "approval":

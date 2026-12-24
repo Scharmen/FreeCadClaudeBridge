@@ -35,6 +35,8 @@ SCHEMA: dict[str, tuple[Any, Any, Any, str, str]] = {
     "chat.autosave": (1, 0, 1, "", "Save the model after each answer of Claude that changed it (1 = yes, 0 = no)"),
     "chat.before_after": (1, 0, 1, "", "Show a before and an after picture when an answer changed the model "
                                        "(1 = yes, 0 = no)"),
+    "chat.show_sources": (1, 0, 1, "", "Show the pictures Claude compares or looks at, and the web pages it reads, "
+                                       "in the chat (1 = yes, 0 = no)"),
     "chat.compact_at_k": (200, 0, 900, "k tokens",
                           "Compact a chat when its context passes this size; long chats cost less (0 = never)"),
     "chat.redraw_ms": (100, 0, 2000, "ms",

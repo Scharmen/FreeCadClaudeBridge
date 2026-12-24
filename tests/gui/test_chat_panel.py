@@ -56,6 +56,25 @@ for line in sys.stdin:
         with open({got!r}, "a") as f:
             f.write(json.dumps(msg["message"]["content"]) + "\\n")
         say(type="system", subtype="init", session_id={fresh!r}, tools=[], mcp_servers=[], model="fake")
+        if "compare with " in json.dumps(msg):
+            import base64
+            text = "".join(b.get("text", "") for b in msg["message"]["content"]) if isinstance(
+                msg["message"]["content"], list) else msg["message"]["content"]
+            shot = text.split("compare with ")[1].split("|")[0]
+            data = base64.b64encode(open(shot, "rb").read()).decode()
+            picture = dict(type="image", source=dict(type="base64", media_type="image/png", data=data))
+            url = "https://www.example.com/rs5/front.png"
+            hits = "Links: " + json.dumps([dict(title="RS 5 press pictures", url="https://www.example.com/press")])
+            for i, (name, inp, answer) in enumerate([
+                    ("WebSearch", dict(query="audi rs5 2027 front"), hits),
+                    ("WebFetch", dict(url="https://www.example.com/press", prompt="Length and width"), "4.9 m"),
+                    ("Bash", dict(command="curl -sL -o refs/front.png " + url), "ok"),
+                    ("mcp__plugin_freecad_freecad__compare_to_picture", dict(path="refs/front.png", views=["front"]),
+                     [dict(type="text", text="ok"), picture])]):
+                say(type="assistant", message=dict(role="assistant", content=[
+                    dict(type="tool_use", id="t" + str(i), name=name, input=inp)]))
+                say(type="user", message=dict(role="user", content=[
+                    dict(type="tool_result", tool_use_id="t" + str(i), content=answer)]))
         say(type="assistant", message=dict(role="assistant", content=[dict(type="text", text="On it again.")]))
         say(type="result", subtype="success", is_error=False, num_turns=1, result="On it again.", session_id={fresh!r})
 """
@@ -88,6 +107,7 @@ p.current_key = dock._doc_key()
     py(PANEL + f"""
 claude_process.find_claude = claude_process._real_find
 p._close_session()
+p.lost_sessions.discard({LOST!r})           # or a second run would not try to resume it
 import os
 for sid in ({LOST!r}, {FRESH!r}, "sub-of-it"):
     p.store.remove(p.current_key, sid)
@@ -114,6 +134,23 @@ def wait_for(code, seconds=15):
 def sent(path):
     lines = [json.loads(x) for x in path.read_text(encoding="utf-8").splitlines()]
     return [x if isinstance(x, str) else "".join(b.get("text", "") for b in x) for x in lines]
+
+
+def test_the_chat_shows_what_is_compared_and_what_comes_from_the_web(panel, tmp_path):
+    from PIL import Image, ImageDraw
+
+    shot = tmp_path / "pair.png"
+    im = Image.new("RGB", (1000, 400), "white")
+    ImageDraw.Draw(im).rectangle((40, 80, 460, 340), fill="steelblue")
+    ImageDraw.Draw(im).rectangle((540, 80, 960, 340), fill="orange")
+    im.save(shot)
+    py(PANEL + f"p.send('compare with {shot}|')")
+    assert wait_for("'On it again.' in p.transcript() and not p._working()"), py(PANEL + "_result = p.transcript()")
+    text = py(PANEL + "_result = p.transcript()")
+    assert "front.png (from www.example.com) ↔ model, front" in text
+    assert "RS 5 press pictures" in text and "reads www.example.com/press" in text and "Length and width" in text
+    assert py(PANEL + "import re\nh = p.view.toHtml()\n_result = [len(re.findall(r'<img src=.[^>]*/img/seen/', h)), "
+                      "'https://www.example.com/rs5/front.png' in h]") == [1, True]
 
 
 def test_a_chat_whose_session_is_gone_goes_on_by_itself(panel):

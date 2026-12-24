@@ -16,7 +16,7 @@ import FreeCADGui as Gui
 from PySide import QtCore, QtGui, QtWidgets
 
 from ..bridge import paths, projects, settings
-from . import debuglog, look, updates
+from . import debuglog, look, sources, updates
 from .common import _when
 
 SIZE = (560, 420)
@@ -90,7 +90,52 @@ class ResultsMixin:
     quick_job: QtCore.QProcess | None
     before_picture: dict[str, Any] | None
     last_pair: tuple[str, str]
+    tool_inputs: dict[str, dict[str, Any]]
+    shown_pictures: set[str]
+    came_from: dict[str, str]
     files_dialog: QtWidgets.QDialog | None
+
+    # ----- what Claude looks at and where it comes from
+
+    def _sources_on(self) -> bool:
+        return bool(settings.load(paths.bridge_dir())["chat.show_sources"])
+
+    def _source_start(self, tool_id: str, name: str, inp: dict[str, Any]) -> None:
+        self.tool_inputs[tool_id] = inp
+        self.came_from.update(sources.downloads(str(inp.get("command") or "")))
+        web = sources.web_start(name, inp, self._theme())
+        if web and self._sources_on():
+            self._append(web)
+
+    def _source_result(self, name: str, ev: dict[str, Any]) -> None:
+        inp = self.tool_inputs.pop(str(ev.get("id")), {})
+        if ev.get("is_error") or not self._sources_on():
+            return
+        web = sources.web_found(name, str(ev.get("content") or ""), self._theme())
+        if web:
+            self._append(web)
+        images = ev.get("images") or []
+        try:
+            self._show_seen(name, inp, images)
+        except OSError as e:                             # a full disk must not stop the chat
+            debuglog.log("picture_failed", when="seen", error=repr(e))
+
+    def _show_seen(self, name: str, inp: dict[str, Any], images: list[tuple[str, str]]) -> None:
+        if not images:
+            return
+        folder = os.path.join(paths.bridge_dir(), "history", "img", "seen")
+        labels = sources.captions(name, inp, len(images), self.came_from)
+        room = self.view.viewport().width() - 40
+        width = max(180, min(620, room)) if sources.is_comparison(name) else max(140, min(260, room))
+        for label, (kind, data) in list(zip(labels, images, strict=True))[:sources.MAX_PICTURES]:
+            path = sources.save_picture(folder, kind, data)
+            if path is None or path in self.shown_pictures:
+                continue
+            self.shown_pictures.add(path)
+            self._append(look.pictures([(label, path)], width, self._theme()))
+        if len(images) > sources.MAX_PICTURES:
+            self._note(f"{len(images) - sources.MAX_PICTURES} more pictures")
+        sources.prune(folder)
 
     # ----- before and after
 

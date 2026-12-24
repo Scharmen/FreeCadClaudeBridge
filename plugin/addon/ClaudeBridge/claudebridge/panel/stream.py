@@ -8,7 +8,7 @@ Events (dicts with a "kind" key):
   text_delta     text
   text           text (only when no deltas were streamed for that message)
   tool_use       id, name, input
-  tool_result    id, is_error, summary
+  tool_result    id, is_error, summary, content, images (the pictures Claude got: media type, base64)
   permission_denied  tool, message
   result         is_error, text, errors, session_id, cost_usd, denials, duration_ms, num_turns, usage, model_usage
   usage          message, model, context (tokens sent), output, thinking (per API call; see usage.py)
@@ -238,10 +238,18 @@ def _tool_results(ev: dict[str, Any]) -> list[dict[str, Any]]:
     for block in content:
         if isinstance(block, dict) and block.get("type") == "tool_result":
             text = _text(block.get("content"))
+            images = _images(block.get("content"))
             out.append({"kind": "tool_result", "id": block.get("tool_use_id"),
                         "is_error": bool(block.get("is_error")), "summary": _summary(text),
-                        "size": len(text), "content": text[:MAX_CONTENT]})
+                        "size": len(text), "content": text[:MAX_CONTENT],
+                        **({"images": images} if images else {})})
     return out
+
+
+def _images(content: Any) -> list[tuple[str, str]]:
+    sources = [c.get("source") or {} for c in content if isinstance(c, dict) and c.get("type") == "image"] \
+        if isinstance(content, list) else []
+    return [(str(s.get("media_type")), s["data"]) for s in sources if isinstance(s.get("data"), str)]
 
 
 def _text(content: Any) -> str:

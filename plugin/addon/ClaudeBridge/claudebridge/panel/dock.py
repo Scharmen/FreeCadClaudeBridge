@@ -14,7 +14,7 @@ import FreeCADGui as Gui
 from PySide import QtCore, QtGui, QtWidgets
 
 from ..bridge import paths
-from . import activity, conversations, debuglog, dropping, look, secrets, tips, usage
+from . import activity, conversations, debuglog, dropping, look, secrets, sources, tips, usage
 from .approvals import ApprovalsMixin
 from .attachments import AttachmentsMixin
 from .claude_process import ClaudeSession
@@ -93,6 +93,9 @@ class ChatPanel(SidebarMixin, ApprovalsMixin, AttachmentsMixin, UpdatesMixin, Si
         self.current_key = _doc_key()
         self.last_text = ""
         self.turn_results: list[str] = []
+        self.tool_inputs: dict[str, dict[str, Any]] = {}
+        self.shown_pictures: set[str] = set()     # each picture once per turn
+        self.came_from: dict[str, str] = {}       # file name -> the web address it was loaded from, in this chat
         self.turn_inputs: list[str] = []          # tool inputs of this turn: a script may name the file it writes
         self.max_result_chars = 0
 
@@ -679,6 +682,7 @@ class ChatPanel(SidebarMixin, ApprovalsMixin, AttachmentsMixin, UpdatesMixin, Si
     def _begin_turn(self) -> None:
         self.turn_results, self.max_result_chars, self.turn_steps = [], 0, 0
         self.turn_inputs = []
+        self.tool_inputs, self.shown_pictures = {}, set()
         self.turn_started = time.time()
         self.usage.start_turn()
         if not getattr(self, "compacting", False):
@@ -841,7 +845,7 @@ class ChatPanel(SidebarMixin, ApprovalsMixin, AttachmentsMixin, UpdatesMixin, Si
     def _handle_event(self, ev: dict[str, Any]) -> None:
         kind = ev.get("kind")
         if kind not in ("text_delta", "thinking_delta"):
-            debuglog.log("event", **{k: v for k, v in ev.items() if k != "content"})
+            debuglog.log("event", **{k: v for k, v in ev.items() if k not in ("content", "images")})
         if session_lost(ev) and self.session and self.session.session_id:
             self._recover_lost_session(self.session.session_id)
             return
@@ -898,7 +902,7 @@ class ChatPanel(SidebarMixin, ApprovalsMixin, AttachmentsMixin, UpdatesMixin, Si
             name = short_tool_name(ev.get("name", "?"))
             self.turn_steps += 1
             line_end = None
-            self.status.setText(f"◐ Running {name}…")
+            self.status.setText(f"◐ {sources.doing(name, ev.get('input') or {}) or f'Running {name}'}…")
             self.status.repaint()          # visible before FreeCAD's GUI thread may block on the call
             if name not in ("TodoWrite", "ToolSearch"):      # ToolSearch only loads tool definitions
                 self._append(look.tool_line(name, _tool_summary(ev.get("input") or {}), self._theme()))
@@ -906,6 +910,7 @@ class ChatPanel(SidebarMixin, ApprovalsMixin, AttachmentsMixin, UpdatesMixin, Si
                 line_end.movePosition(QtGui.QTextCursor.End)      # the result's ✓ goes on this line
                 line_end.setKeepPositionOnInsert(True)            # also when more is appended meanwhile
             self.tool_rows[ev.get("id") or name] = (name, time.time(), line_end)
+            self._source_start(str(ev.get("id")), name, ev.get("input") or {})
             self.turn_inputs.append(json.dumps(ev.get("input") or {}))
         elif kind == "todos":
             self._render_todos(ev.get("items") or [])
@@ -923,6 +928,7 @@ class ChatPanel(SidebarMixin, ApprovalsMixin, AttachmentsMixin, UpdatesMixin, Si
                 line_end.insertHtml(done)
             else:
                 self._append(f"<div>{look.tool_icon(name)} <code>{html.escape(name)}</code>{done}</div>")
+            self._source_result(name, ev)
         elif kind == "permission_request":
             self._permission_card(ev)
         elif kind == "api_retry":
