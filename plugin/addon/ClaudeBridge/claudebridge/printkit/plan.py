@@ -6,7 +6,11 @@ Standard library only, so it can be tested without FreeCAD.
 
 from __future__ import annotations
 
+import colorsys
 import math
+from collections.abc import Callable
+from functools import lru_cache
+from itertools import permutations
 from typing import Any
 
 PRINTERS: dict[str, dict[str, Any]] = {
@@ -27,6 +31,7 @@ NAMED = [("#000000", "Schwarz", "Black"), ("#ffffff", "Weiss", "White"), ("#8080
          ("#8c5a28", "Braun", "Brown"), ("#d264c8", "Pink", "Pink"), ("#6e28b4", "Lila", "Purple")]
 NEUTRAL = [*NAMED[:4], ("#3c3f44", "Dunkelgrau", "Dark grey")]
 SAME_COLOR = 40.0
+MARGIN = 5.0       # mm kept free around the bed
 
 
 def limits(printer: dict[str, Any]) -> dict[str, float]:
@@ -147,7 +152,7 @@ def detect_moving(objects: list[dict[str, Any]]) -> list[dict[str, Any]]:
 
 
 def layout(items: list[tuple[str, float, float, float]], bed: list[float],
-           margin: float = 5.0) -> tuple[dict[str, dict[str, float]], list[str]]:
+           margin: float = MARGIN) -> tuple[dict[str, dict[str, float]], list[str]]:
     """Shelf packing, biggest first, on the first plate with room: name to {plate, x, y, turned}; and what never fits."""
     placed: dict[str, dict[str, float]] = {}
     too_big = []
@@ -193,87 +198,225 @@ def _fits(lo: list[float], hi: list[float], bed: list[float]) -> bool:
     return all(s <= e for s, e in zip(sorted(h - a for a, h in zip(lo, hi, strict=True)), sorted(bed), strict=True))
 
 
-def group_prints(bodies: list[dict[str, Any]], touching: list[tuple[str, str]], slots: int,
-                 bed: list[float]) -> list[list[str]]:
-    """Which bodies print together as one multi-colour print: ids, the biggest body first in each print.
+PART_MIN = 25.0        # minutes of printing one plugged part is worth avoiding: printed in one piece is best
+FIDDLY_MIN = 40.0      # the same for a part under SMALL_PART
+NO_JOINT_MIN = 240.0   # and for one that has no room for a plug joint, or is too thin to print alone
 
-    A print grows from the biggest body left over along what touches it, as long as it fits the bed and has no
-    more colours than the printer has slots. A colour already in the print is free; when a new colour is needed,
-    the one that brings the most bodies in comes first, so many small details of one colour do not stay loose."""
+Saving = Callable[[str], float]
+Allowed = Callable[[list[str], list[str], str], bool]
+
+
+def axis_cost(group: list[dict[str, Any]], axis: str) -> float:
+    """Minutes lost to filament changes when the bodies print together with this axis upright."""
+    i = "xyz".index(axis)
+    return color_layers([(b["color"], b["lo"][i], b["hi"][i]) for b in group])["minutes"]
+
+
+def _batches(pool: list[dict[str, Any]]) -> list[list[dict[str, Any]]]:
+    """Which bodies of one colour are worth weighing together: those that share layers cost the change only once."""
+    out: dict[tuple[str, ...], list[dict[str, Any]]] = {}
+    for i in range(3):
+        run: list[dict[str, Any]] = []
+        top = -math.inf
+        for b in sorted(pool, key=lambda b: (b["lo"][i], b["id"])):
+            if run and b["lo"][i] >= top - 0.05:
+                out.setdefault(tuple(sorted(r["id"] for r in run)), run)
+                run = []
+            run = [*run, b]
+            top = b["hi"][i] if len(run) == 1 else max(top, b["hi"][i])
+        if run:
+            out.setdefault(tuple(sorted(r["id"] for r in run)), run)
+    for batch in ([pool], [[b] for b in pool]):
+        for g in batch:
+            out.setdefault(tuple(sorted(r["id"] for r in g)), g)
+    return list(out.values())
+
+
+def group_prints(bodies: list[dict[str, Any]], touching: list[tuple[str, str]], slots: int, bed: list[float],
+                 up: str = "xyz", allowed: Allowed | None = None, saving: Saving | None = None) -> list[list[str]]:
+    """Which bodies print together: ids, the biggest body first in each print.
+
+    For every colour next to a print the two ways are weighed: print it in, which costs filament changes on every
+    layer the colours share (counted like a slicer does, see color_layers), or make it a part that plugs in, which
+    costs handling (`saving(id)`, in minutes). Details on the same layers are weighed together, since they share the
+    changes. `allowed(group, new, axis)` lets the geometry refuse a way to stand (overhangs)."""
     by_id = {b["id"]: b for b in bodies}
+    worth = saving or (lambda _i: PART_MIN)
     near: dict[str, set[str]] = {b["id"]: set() for b in bodies}
     for a, b in touching:
         if a in near and b in near:
             near[a].add(b)
             near[b].add(a)
     left = sorted(by_id, key=lambda i: (-by_id[i]["volume"], i))
+    memo: dict[tuple[tuple[str, ...], str], float] = {}
+
+    def cost(ids: list[str], axis: str) -> float:
+        key = (tuple(sorted(ids)), axis)
+        if key not in memo:
+            memo[key] = axis_cost([by_id[i] for i in ids], axis)
+        return memo[key]
+
+    def fits(ids: list[str]) -> bool:
+        return _fits([min(by_id[i]["lo"][k] for i in ids) for k in range(3)],
+                     [max(by_id[i]["hi"][k] for i in ids) for k in range(3)], bed)
+
     prints: list[list[str]] = []
     while left:
-        seed = left.pop(0)
-        group = [seed]
-        colours = {by_id[seed]["color"]}
-        lo, hi = list(by_id[seed]["lo"]), list(by_id[seed]["hi"])
+        group = [left.pop(0)]
+        refused: set[tuple[str, ...]] = set()
         while True:
+            colours = {by_id[i]["color"] for i in group}
             reach = [i for i in left if near[i] & set(group)]
-            fitting = []
-            for i in reach:
-                b = by_id[i]
-                if _fits([min(a, c) for a, c in zip(lo, b["lo"], strict=True)],
-                         [max(a, c) for a, c in zip(hi, b["hi"], strict=True)], bed):
-                    fitting.append(i)
-            take = [i for i in fitting if by_id[i]["color"] in colours]
-            if not take and len(colours) < max(1, slots):
-                votes: dict[str, list[float]] = {}
-                for i in fitting:
-                    v = votes.setdefault(by_id[i]["color"], [0, 0.0])
-                    v[0] += 1
-                    v[1] += by_id[i]["volume"]
-                if votes:
-                    best = max(votes, key=lambda c: (votes[c][0], votes[c][1], c))
-                    colours.add(best)
-                    take = [i for i in fitting if by_id[i]["color"] == best]
-            if not take:
+            same = next((i for i in reach if by_id[i]["color"] in colours and len(colours) == 1 and fits([*group, i])), None)
+            if same is not None:
+                group.append(same)
+                left.remove(same)
+                continue
+            now = min(cost(group, a) for a in up)
+            ways = []
+            for colour in dict.fromkeys(by_id[i]["color"] for i in reach):
+                if len(colours | {colour}) > max(1, slots):
+                    continue
+                for batch in _batches([by_id[i] for i in reach if by_id[i]["color"] == colour]):
+                    ids = [b["id"] for b in batch]
+                    if tuple(sorted(ids)) in refused or not fits([*group, *ids]):
+                        continue
+                    gain = sum(worth(i) for i in ids)
+                    for axis in up:
+                        net = gain - (cost([*group, *ids], axis) - now)
+                        if net > 0:
+                            ways.append((net, axis == "z", ids, axis))
+            ways.sort(key=lambda w: (-w[0], not w[1], w[2]))
+            take = next((w[2] for w in ways if allowed is None or allowed(group, w[2], w[3])), None)
+            if take is None:
                 break
-            i = take[0]                      # one at a time: each body moves the box the next must fit
-            b = by_id[i]
-            lo = [min(a, c) for a, c in zip(lo, b["lo"], strict=True)]
-            hi = [max(a, c) for a, c in zip(hi, b["hi"], strict=True)]
-            group.append(i)
-            left.remove(i)
+            group += take
+            left = [i for i in left if i not in take]
         prints.append(group)
     return prints
 
 
-def plate_groups(colours: dict[str, set[str]], slots: int) -> list[list[str]]:
-    """Prints that may share a plate: together they never need more filaments than the printer has."""
-    groups: list[tuple[set[str], list[str]]] = []
+def plate_groups(colours: dict[str, list[str]], slots: int) -> list[list[str]]:
+    """Prints that may share a plate: the same main colour, or every layer would change filament between them."""
+    groups: list[tuple[str, set[str], list[str]]] = []
     for pid, own in colours.items():
-        for have, members in groups:
-            if len(have | own) <= max(1, slots) or own <= have:
-                have |= own
+        for main, have, members in groups:
+            if main == own[0] and len(have | set(own)) <= max(1, slots):
+                have |= set(own)
                 members.append(pid)
                 break
         else:
-            groups.append((set(own), [pid]))
-    return [members for _, members in groups]
+            groups.append((own[0], set(own), [pid]))
+    return [members for _, _, members in groups]
 
 
-def color_layers(parts: list[tuple[str, float, float]], layer: float = 0.2) -> dict[str, int]:
-    """What the colours of one print cost: layers with more than one colour, and the least number of changes.
+CHANGE_S = 100.0       # seconds per change on a printer with one nozzle
+NOZZLE_MM3 = 107.0     # what is in the nozzle and has to come out at every change
+TOWER_MM3 = 45.0       # what the prime tower takes on top
+PLA = 1.24e-3          # g per mm³
+GRAM_MIN = 1.0         # minutes one gram of flushed filament counts for
 
-    parts: (colour, lowest z, highest z) of each body as it lies on the bed."""
+
+def flush_mm3(old: str, new: str) -> float:
+    """Filament flushed when a printer changes from one colour to another, by the rule slicers use (OrcaSlicer,
+    Bambu Studio): brighter after darker takes much, darker after brighter little, and a far hue more."""
+    try:
+        a, b = [tuple(v / 255 for v in _rgb(c)) for c in (old, new)]
+    except ValueError:
+        return 300.0
+    light_a, light_b = (0.3 * c[0] + 0.59 * c[1] + 0.11 * c[2] for c in (a, b))
+    (ha, sa, va), (hb, sb, vb) = colorsys.rgb_to_hsv(*a), colorsys.rgb_to_hsv(*b)
+    hue = min(1.2, math.hypot(math.cos(math.tau * ha) * sa * va - math.cos(math.tau * hb) * sb * vb,
+                              math.sin(math.tau * ha) * sa * va - math.sin(math.tau * hb) * sb * vb))
+    if light_b >= light_a:
+        light = (light_b - light_a) ** 0.7 * 560
+    else:
+        light = (light_a - light_b) * 80
+        hue = min(hue, 0.67 * vb + 0.33 * va)
+    hue *= 230
+    return max(60.0, math.sqrt(hue * hue + light * light + hue * light)) + NOZZLE_MM3
+
+
+Way = tuple[float, int, float]                                       # minutes, changes, mm³
+NONE: Way = (0.0, 0, 0.0)
+
+
+def _plus(a: Way, b: Way) -> Way:
+    return (a[0] + b[0], a[1] + b[1], a[2] + b[2])
+
+
+def _change(old: str, new: str) -> Way:
+    if old == new:
+        return NONE
+    volume = flush_mm3(old, new) + TOWER_MM3
+    return (CHANGE_S / 60 + volume * PLA * GRAM_MIN, 1, volume)
+
+
+def _then(first: dict[tuple[str, str], Way], second: dict[tuple[str, str], Way]) -> dict[tuple[str, str], Way]:
+    """Two stretches of layers after each other: the cheapest way for every first and last colour."""
+    out: dict[tuple[str, str], Way] = {}
+    for (a, b), one in first.items():
+        for (c, d), two in second.items():
+            way = _plus(_plus(one, _change(b, c)), two)
+            if (a, d) not in out or way < out[a, d]:
+                out[a, d] = way
+    return out
+
+
+def _one_layer(colours: tuple[str, ...]) -> dict[tuple[str, str], Way]:
+    out: dict[tuple[str, str], Way] = {}
+    orders = permutations(colours) if len(colours) <= 5 else [colours, colours[::-1]]
+    for order in orders:
+        way = NONE
+        for a, b in zip(order, order[1:], strict=False):
+            way = _plus(way, _change(a, b))
+        key = (order[0], order[-1])
+        if key not in out or way < out[key]:
+            out[key] = way
+    return out
+
+
+@lru_cache(maxsize=4096)
+def _stretch(colours: tuple[str, ...], layers: int) -> dict[tuple[str, str], Way]:
+    """The same colours on so many layers."""
+    if layers == 1:
+        return _one_layer(colours)
+    half = _stretch(colours, layers // 2)
+    out = _then(half, half)
+    return _then(out, _one_layer(colours)) if layers % 2 else out
+
+
+def color_layers(parts: list[tuple[str, float, float]], layer: float = 0.2) -> dict[str, Any]:
+    """What the colours cost, printed layer by layer: layers with more than one colour, filament changes, grams
+    flushed and minutes lost.
+
+    parts: (colour, lowest z, highest z) of each body as it lies on the bed. Like a slicer, a layer begins with the
+    colour the last one ended on where it can, and the order within a layer is the one that flushes least."""
     if not parts:
-        return {"layers": 0, "mixed_layers": 0, "changes": 0}
+        return {"layers": 0, "mixed_layers": 0, "changes": 0, "purge_g": 0.0, "minutes": 0.0}
     base = min(p[1] for p in parts)
     count = max(1, round((max(p[2] for p in parts) - base) / layer))
-    mixed = changes = 0
+    runs: list[list[Any]] = []
     for k in range(count):
         z = base + (k + 0.5) * layer
-        here = {c for c, z0, z1 in parts if z0 <= z <= z1}
-        if len(here) > 1:
-            mixed += 1
-            changes += len(here) - 1
-    return {"layers": count, "mixed_layers": mixed, "changes": changes}
+        here = tuple(sorted({c for c, z0, z1 in parts if z0 <= z <= z1}))
+        if runs and (here == runs[-1][0] or not here):
+            runs[-1][1] += 1
+        elif here:
+            runs.append([here, 1])
+    if not runs:
+        return {"layers": count, "mixed_layers": 0, "changes": 0, "purge_g": 0.0, "minutes": 0.0}
+    way = _stretch(*runs[0])
+    for run in runs[1:]:
+        way = _then(way, _stretch(*run))
+    best = min(way.values())
+    return {"layers": count, "mixed_layers": sum(n for c, n in runs if len(c) > 1), "changes": best[1],
+            "purge_g": round(best[2] * PLA, 1), "minutes": round(best[0], 1)}
+
+
+def change_cost(changes: int, purge_g: float = 0.0) -> dict[str, Any]:
+    """What the filament changes of a job cost, for the guide."""
+    return {"changes": changes, "purge_g": round(purge_g), "hours": round(changes * CHANGE_S / 3600, 1)}
 
 
 def join_tree(volume: dict[str, float], edges: list[tuple[str, str, bool]],
@@ -324,8 +467,10 @@ def kit_summary(report: dict[str, Any]) -> dict[str, Any]:
         kinds[j["type"]] = kinds.get(j["type"], 0) + 1
     out: dict[str, Any] = {
         "prints": len(prints), "bodies": len(report.get("pieces") or []), "colours": report.get("colors", 0),
-        "joints": kinds,
+        "one_print": report.get("one_print") or {}, "recommended": report.get("recommended", ""),
+        "joints": kinds, "cost": report.get("cost") or change_cost(0),
         "glue": [{"part": j["b"], "on": j["a"], "why": j.get("why", "")} for j in joints if j["type"] == "glue"][:12],
+        "no_way_in": [j["b"] for j in joints if j["type"] == "check"][:12],
         "small_loose_parts": [p["id"] for p in prints if len(prints) > 1 and max(p["size_mm"]) < SMALL_PART][:12],
         "colour_change_layers": sum(p.get("mixed_layers", 0) for p in prints),
         "painted": list(report.get("painted") or [])[:12],
@@ -340,9 +485,18 @@ def kit_summary(report: dict[str, Any]) -> dict[str, Any]:
     return out
 
 
-def split_needed(colors: int, slots: int, fits: bool) -> bool:
-    """Splitting costs assembly, so it is the default only when one print cannot do the job."""
-    return colors > slots or not fits
+def one_print_or_kit(one: dict[str, Any], kit_minutes: float, prints: int, possible: bool) -> str:
+    """What makes most sense: "one" (nothing to put together) unless its filament changes cost more than the changes
+    left in the kit and the handling of its parts, or it cannot be done at all."""
+    return "one" if possible and one["minutes"] <= kit_minutes + PART_MIN * (prints - 1) else "kit"
+
+
+KIT_FROM = 60          # filament changes (about 1.5 hours and 30 g) from which a kit beats the one print
+
+
+def split_needed(colors: int, slots: int, fits: bool, changes: int = 0) -> bool:
+    """A kit is the default when one print cannot do the job, or spends hours on changing filament."""
+    return colors > slots or not fits or changes > KIT_FROM
 
 
 def print_count(report: dict[str, Any]) -> int:
@@ -376,8 +530,17 @@ def step_lines(t: dict[str, str], piece: str, joints: list[dict[str, Any]], buil
                moving: dict[str, dict[str, Any]], axles_done: set[str]) -> list[str]:
     """What the guide says for adding one piece. Only the hub of a moving part goes on the axle; nothing that
     moves is ever glued to stay in place."""
-    out = []
+    out: list[str] = []
     spin = moving.get(piece)
+    parts = [p for p in (spin or {}).get("pieces", ()) if p in name]
+    if spin and len(parts) > 1 and spin.get("hub"):                  # rim and tyre first, then the wheel goes on
+        if not set(parts) & built:
+            return [t["wheel_start"].format(a=name[piece])]
+        out += _joint_lines(t, piece, joints, built, name)
+        if set(parts) - built - {piece}:
+            return out or [t["add_turning"].format(b=name[piece])]
+        piece = next((h for h in spin["hub"] if h in name), piece)
+        joints = []
     if spin and (piece in spin.get("hub", ()) or not spin.get("hub")):
         if spin["type"] == "through":
             axle = spin.get("axle", "")
@@ -388,19 +551,27 @@ def step_lines(t: dict[str, str], piece: str, joints: list[dict[str, Any]], buil
             out.append(t["add_axle" if pressed else "axle_on"].format(a=name[piece], axle=axle))
         elif spin["type"] == "stub":
             out.append(t["add_stub"].format(a=name[piece], host=spin.get("host", "")))
-    for j in joints:
-        other = j["a"] if j["b"] == piece else j["b"] if j["a"] == piece else None
-        if other is None or other not in built or j["type"] == "loose":
-            continue
-        key = "add_" + j["type"] if "add_" + j["type"] in t else "add_glue"
-        out.append(t[key].format(n=j.get("count", 1), a=name[other], b=name[piece]))
+    out += _joint_lines(t, piece, joints, built, name)
     return out or [t["add_turning" if spin else "add_loose"].format(b=name[piece])]
+
+
+def _joint_lines(t: dict[str, str], piece: str, joints: list[dict[str, Any]], built: set[str],
+                 name: dict[str, str]) -> list[str]:
+    out = []
+    for j in joints:
+        if j["type"] == "loose":
+            continue
+        other = j["a"] if j["b"] == piece else j["b"] if j["a"] == piece else None
+        if other is None or other not in built:
+            continue
+        out.append(t["add_" + j["type"]].format(n=j.get("count", 1), a=name[other], b=name[piece]))
+    return out
 
 
 TEXT: dict[str, dict[str, str]] = {
     "de": {"guide_lang": "Sprache der Dateien", "support": "Schalte im Slicer Stützstrukturen ein für: {list}.", "filament": "Filament", "title": "3D-Druck: {name}", "dialog": "3D-Druck-Export", "printer": "Drucker", "custom": "Eigener Drucker",
            "bed": "Bauraum X × Y × Z (mm)", "nozzle": "Düse (mm)", "slots": "Farben gleichzeitig",
-           "process": "Verfahren", "whole": "Ganzes Modell als ein Druck", "split": "Als Bausatz: aufteilen, was nicht in einen Druck passt", "merge": "Ähnliche Farben zusammenlegen, bis die Farbplätze des Druckers reichen",
+           "process": "Verfahren", "whole": "Ganzes Modell als ein Druck", "split": "Als Bausatz zum Stecken: nur aufteilen, wo es Farbwechsel spart oder nötig ist", "merge": "Ähnliche Farben zusammenlegen, bis die Farbplätze des Druckers reichen",
            "join": "Zusammenbau", "pins": "Stecken: Zapfen, Taschen und Stifte mitmodellieren",
            "glue": "Kleben: nur Klebeflächen, keine Zapfen", "moving": "Bewegliche Teile", "none_moving": "Keine erkannt",
            "folder": "Ordner", "start": "Erstellen", "working": "Wird erstellt, das kann einige Minuten dauern…",
@@ -411,21 +582,30 @@ TEXT: dict[str, dict[str, str]] = {
            "too_big_whole": "Achtung: Das ganze Modell passt nicht in den Bauraum. Verwende die aufgeteilten Dateien oder skaliere es.",
            "piece": "Teil", "color": "Farbe", "file": "Datei", "plate": "Platte", "size": "Größe (mm)", "count": "Stück",
            "step": "Schritt {n}", "start_with": "Beginne mit {piece} ({color}).",
-           "add_dowel": "Stecke {n} Stift(e) in {a} und setze {b} darauf. Etwas Kleber hält es dauerhaft.",
-           "add_glue": "Klebe {b} an {a}.", "add_peg": "Drücke {b} mit dem Zapfen in {a}; er passt nur in einer Lage. Kein Kleber nötig, ein Tropfen hält es dauerhaft.",
-           "add_pocket": "Drücke {b} in die Tasche in {a}.", "add_seat": "Setze {b} in den Sitz in {a}; die Form hält es. Ein Tropfen Kleber, falls es locker sitzt.", "add_loose": "Setze {b} an seinen Platz und klebe es fest.",
+           "add_dowel": "Stecke {n} Stift(e) in {a} und drücke {b} darauf, bis kein Spalt mehr bleibt.",
+           "add_hook": "Hänge {b} in {a} ein; das Teil bringt seinen Halt selbst mit.",
+           "add_check": "Setze {b} in {a} ein. Achtung: Es wurde kein gerader Weg hinein gefunden; prüfe vor dem Druck, ob es sich hineinkippen lässt.",
+           "add_rest": "Lege {b} auf {a}; es liegt auf und lässt sich wieder abnehmen.",
+           "add_tongue": "Drücke {b} mit der Feder in die Nut in {a}.",
+           "add_glue": "Klebe {b} an {a}.", "add_peg": "Drücke {b} mit dem Zapfen in {a}; er passt nur in einer Lage und klemmt.",
+           "add_pocket": "Drücke {b} in die Tasche in {a}.", "add_seat": "Setze {b} in den Sitz in {a}; die Form hält es.", "add_loose": "Stelle {b} an seinen Platz; es steht frei.",
            "add_axle": "Drücke {a} stramm auf das Ende von {axle}. Die Achse dreht sich mit, das Rad läuft frei. Nicht kleben.",
            "axle_on": "Stecke {a} auf das Ende von {axle}. Nicht kleben: Das Teil muss sich drehen.",
+           "wheel_start": "Lege {a} bereit; das Rad wird zuerst für sich zusammengesteckt.",
+           "advice_one": "Empfehlung: Drucke alles als einen Druck. Die Farbwechsel kosten weniger als das Zusammenstecken.",
+           "advice_kit": "Empfehlung: Drucke den Bausatz und stecke ihn zusammen. Als ein Druck wären es {one} statt {kit} Farbwechsel.",
+           "advice_must": "Empfehlung: Drucke den Bausatz. Als ein Druck hat das Modell zu viele Farben für den Drucker oder ist zu groß.",
            "add_turning": "Setze {b} so an seinen Platz, dass es sich drehen kann. Nicht kleben.",
            "axle_in": "Schiebe {axle} durch die Bohrungen; sie soll sich frei drehen.",
-           "dry_fit": "Setze alles zuerst ohne Kleber zusammen. So siehst du, in welcher Reihenfolge die Teile am besten passen, bevor etwas fest ist.",
+           "dry_fit": "Der Bausatz wird gesteckt. Stecke zuerst alles lose zusammen und drücke es erst dann ganz hinein.",
            "add_stub": "Stecke die Steckachse durch {a} in {host}. Sie sitzt stramm, das Teil dreht sich frei. Nicht kleben.",
            "dowels": "Verbindungsstifte", "axles": "Achsen", "tips_fdm": "Drucke jede Platte mit den angegebenen Farben. Stützstrukturen nur, wo der Slicer sie verlangt. Stifte und Achsen liegend drucken.",
            "tips_resin": "Drucke jede Platte, wasche und härte die Teile, bevor du sie zusammensetzt.",
            "painted": "Zu dünn für einen eigenen Druck, deshalb im Nachbarteil enthalten; am besten bemalen: {list}",
-           "warnings": "Bitte beachten", "fit_test": "Tipp: Drucke zuerst ein kleines Teil mit Zapfen oder einen Stift, um die Passung zu prüfen. Klemmt es, Loch vorsichtig aufbohren; ist es locker, etwas Kleber.",
+           "warnings": "Bitte beachten", "fit_test": "Tipp: Drucke zuerst ein kleines Teil mit Zapfen oder einen Stift, um die Passung zu prüfen. Klemmt es, Loch vorsichtig aufbohren; ist es locker, im Slicer die Lochkorrektur (X-Y-Kompensation) um 0,05 mm verkleinern.",
            "no_split": "Die Aufteilung wurde nicht gewählt.",
-           "kit_title": "Der Bausatz", "kit_line": "{prints} Drucke. {plugged} Verbindungen werden gesteckt, {glue} geklebt.",
+           "kit_title": "Der Bausatz", "kit_line": "{prints} Drucke. {plugged} Verbindungen werden gesteckt.", "kit_glue": "{glue} Teile lassen sich nicht stecken und brauchen Kleber: {list}.",
+           "cost": "Farbwechsel: {n}, etwa {g} g Filament und {h} Stunden zusätzlich (grobe Schätzung).", "cost_none": "Keine Farbwechsel während des Drucks.",
            "changes": "Farbwechsel-Schichten", "changes_tip": "Farbwechsel-Schichten: Schichten, in denen der Drucker die Farbe wechselt. Wenige kosten kaum Zeit und Material, viele machen den Druck lang.",
            "tight": "Ein Teil sitzt ohne Spiel in seinem Sitz. Klemmt es, die Kanten leicht anschleifen.",
            "together_title": "Am wenigsten Zusammenbau",
@@ -433,7 +613,7 @@ TEXT: dict[str, dict[str, str]] = {
            "whole_fixed": "Im Gesamtmodell oben sitzen die beweglichen Teile fest, es ist also eher ein Standmodell."},
     "en": {"guide_lang": "Language of the files", "support": "Turn on supports in the slicer for: {list}.", "filament": "Filament", "title": "3D print: {name}", "dialog": "3D print export", "printer": "Printer", "custom": "Own printer",
            "bed": "Build volume X × Y × Z (mm)", "nozzle": "Nozzle (mm)", "slots": "Colours at once",
-           "process": "Process", "whole": "Whole model as one print", "split": "As a kit: split what one print cannot hold", "merge": "Merge similar colours until the printer's colour slots are enough",
+           "process": "Process", "whole": "Whole model as one print", "split": "As a kit that plugs together: split only where it saves filament changes or has to be", "merge": "Merge similar colours until the printer's colour slots are enough",
            "join": "Assembly", "pins": "Plug together: model pegs, pockets and pins",
            "glue": "Glue: gluing faces only, no pegs", "moving": "Moving parts", "none_moving": "None found",
            "folder": "Folder", "start": "Create", "working": "Working, this can take a few minutes…",
@@ -444,21 +624,30 @@ TEXT: dict[str, dict[str, str]] = {
            "too_big_whole": "Note: the whole model does not fit the build volume. Use the split files or scale it.",
            "piece": "Part", "color": "Colour", "file": "File", "plate": "Plate", "size": "Size (mm)", "count": "Count",
            "step": "Step {n}", "start_with": "Start with {piece} ({color}).",
-           "add_dowel": "Put {n} pin(s) into {a} and press {b} onto them. A little glue makes it permanent.",
-           "add_glue": "Glue {b} to {a}.", "add_peg": "Press {b} with its peg into {a}; it fits one way only. No glue needed, a drop makes it permanent.",
-           "add_pocket": "Press {b} into its pocket in {a}.", "add_seat": "Put {b} into its seat in {a}; the shape holds it. A drop of glue if it sits loose.", "add_loose": "Put {b} in its place and glue it.",
+           "add_dowel": "Put {n} pin(s) into {a} and press {b} onto them until the gap is closed.",
+           "add_hook": "Hook {b} into {a}; the part brings its own hold.",
+           "add_check": "Put {b} into {a}. Careful: no straight way in was found; check before printing that it can be tilted in.",
+           "add_rest": "Lay {b} on {a}; it rests there and comes off again.",
+           "add_tongue": "Press the tongue of {b} into the groove in {a}.",
+           "add_glue": "Glue {b} to {a}.", "add_peg": "Press {b} with its peg into {a}; it fits one way only and holds by friction.",
+           "add_pocket": "Press {b} into its pocket in {a}.", "add_seat": "Put {b} into its seat in {a}; the shape holds it.", "add_loose": "Put {b} in its place; it stands free.",
            "add_axle": "Press {a} firmly onto the end of {axle}. The axle turns with it, the wheel runs freely. Do not glue.",
            "axle_on": "Put {a} onto the end of {axle}. Do not glue it: it has to turn.",
+           "wheel_start": "Take {a}; the wheel is put together on its own first.",
+           "advice_one": "Advice: print everything as one print. The filament changes cost less than putting parts together.",
+           "advice_kit": "Advice: print the kit and plug it together. As one print it would be {one} filament changes instead of {kit}.",
+           "advice_must": "Advice: print the kit. As one print the model has too many colours for the printer or is too big.",
            "add_turning": "Put {b} in its place so that it can turn. Do not glue it.",
            "axle_in": "Slide {axle} through the bores; it should turn freely.",
-           "dry_fit": "Put everything together without glue first. You will see which order works best before anything is fixed.",
+           "dry_fit": "The kit plugs together. Put everything together loosely first, then press it home.",
            "add_stub": "Push the axle pin through {a} into {host}. It sits tight, the part turns freely. Do not glue.",
            "dowels": "Connector pins", "axles": "Axles", "tips_fdm": "Print each plate with the colours given. Use supports only where the slicer asks for them. Print pins and axles lying down.",
            "tips_resin": "Print each plate, wash and cure the parts before you assemble them.",
            "painted": "Too thin for a print of their own, so they are part of the neighbouring piece; best painted: {list}",
-           "warnings": "Please note", "fit_test": "Tip: print one small part with a peg, or one pin, first to test the fit. If it binds, carefully drill the hole; if it is loose, add a little glue.",
+           "warnings": "Please note", "fit_test": "Tip: print one small part with a peg, or one pin, first to test the fit. If it binds, carefully drill the hole; if it is loose, reduce the hole compensation (X-Y) in the slicer by 0.05 mm.",
            "no_split": "Splitting was not chosen.",
-           "kit_title": "The kit", "kit_line": "{prints} prints. {plugged} joints plug together, {glue} are glued.",
+           "kit_title": "The kit", "kit_line": "{prints} prints. {plugged} joints plug together.", "kit_glue": "{glue} parts cannot be plugged and need glue: {list}.",
+           "cost": "Filament changes: {n}, about {g} g of filament and {h} hours extra (a rough estimate).", "cost_none": "No filament changes during the print.",
            "changes": "Colour-change layers", "changes_tip": "Colour-change layers: layers in which the printer changes colour. A few cost little time and material, many make the print long.",
            "tight": "One part sits in its seat without play. If it binds, sand its edges lightly.",
            "together_title": "Least assembly",

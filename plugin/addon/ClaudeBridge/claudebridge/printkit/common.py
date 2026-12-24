@@ -95,6 +95,7 @@ class Piece(Geo):
         self.turn = (0.0, 0.0, 0.0)
         self.support = False
         self.unit = ""
+        self.up: Any = None             # the side that has to point up in a print of several colours
         self.pegs: list[Any] = []       # the directions its pegs point in
 
     @property

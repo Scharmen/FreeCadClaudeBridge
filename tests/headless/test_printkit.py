@@ -114,22 +114,29 @@ def test_a_part_too_thin_for_a_print_of_its_own_goes_into_its_neighbour_and_is_n
     assert not any("Stripe" in p["objects"] for p in r["pieces"] if p["color_name"] == "Rot")
 
 
-def test_with_enough_colour_slots_the_fixed_parts_are_one_print_and_nothing_is_glued_or_painted(pins):
-    tmp, r = pins
-    fixed = [p for p in r["prints"] if not p["moving"]]
-    assert len(fixed) == 1 and set(fixed[0]["objects"]) == {"Body", "Roof", "Lamp", "Stripe"}, r["prints"]
-    assert len(fixed[0]["colors"]) == 4 and r["painted"] == [], "the thin stripe is printed in its colour"
-    assert r["joints"] == [] and r["kit"]["joints"] == {} and r["kit"]["glue"] == []
-    assert len(r["prints"]) == 5 and all(len(p["colors"]) == 2 for p in r["prints"] if p["moving"]), "tyre and rim are one print"
-    names = _part_names(tmp / "kit" / fixed[0]["file"])
-    assert all(n in names for n in ("Body", "Roof", "Lamp", "Stripe"))
-    assert len({f'extruder" value="{k}"' for k in (1, 2, 3, 4)} & {m for m in [f'extruder" value="{k}"' for k in (1, 2, 3, 4)] if m in names}) == 4
-
-
-def test_colour_on_two_layers_is_counted_as_cheap(pins):
+def test_colours_that_run_up_the_model_are_parts_and_flat_ones_are_printed_in(pins):
     _tmp, r = pins
-    fixed = next(p for p in r["prints"] if not p["moving"])
-    assert 0 < fixed["mixed_layers"] <= fixed["layers"] and fixed["changes"] >= fixed["mixed_layers"]
+    fixed = [p for p in r["prints"] if not p["moving"]]
+    main = next(p for p in fixed if "Body" in p["objects"])
+    assert "Stripe" in main["objects"] and "Roof" in main["objects"], "flat, and stacked in height"
+    assert "Lamp" not in main["objects"], "the lamp would change colour on 30 layers"
+    assert main["changes"] <= 12 and r["painted"] == [] and main["support"] is False
+    wheels = [p for p in r["prints"] if p["moving"]]
+    assert len(wheels) == 8 and all(len(p["colors"]) == 1 for p in wheels), "tyre and rim are printed apart"
+
+
+def test_nothing_in_the_kit_is_glued(pins, mono):
+    for _tmp, r in (pins, mono):
+        assert not r["kit"]["glue"] and not r["kit"]["joints"].get("glue") and not r["kit"]["joints"].get("loose"), r["joints"]
+        assert all(m["hub"] for m in r["moving"])
+
+
+def test_every_plate_has_one_main_colour_and_the_kit_costs_few_changes(pins):
+    _tmp, r = pins
+    main = {p["id"]: p["colors"][0] for p in r["prints"]}
+    for plate in r["plates"]:
+        assert len({main[i] for i in plate["prints"]}) == 1, plate
+    assert r["cost"]["changes"] <= 12 < 60 < r["whole"]["cost"]["changes"], (r["cost"], r["whole"]["cost"])
 
 
 def test_two_big_parts_get_loose_pins_and_both_stay_flat(mono):
@@ -148,7 +155,7 @@ def test_a_small_part_gets_a_keyed_peg_of_its_own_instead_of_glue(cmd, mono):
     assert all(v[1] for k, v in vols.items() if k != "_clash")
     assert vols["Lamp"][0] > 6 * 8 * 6 + 2, "the peg is part of the lamp"
     assert vols["Roof"][0] < 50 * 30 * 15 - 5, "the pin holes took material out of the roof"
-    assert vols["_clash"] < 0.01, "peg and socket do not collide: the socket is wider by the gap"
+    assert vols["_clash"] < 0.5, "only the crush ribs of the peg are wider than the socket"
     assert r["kit"]["joints"].get("glue", 0) == 0, r["kit"]
 
 
@@ -195,7 +202,7 @@ def test_a_part_too_narrow_for_a_peg_sinks_into_a_pocket(cmd, ladder):
     assert joint["type"] == "pocket", joint
     vols = _volumes(cmd, tmp, r)
     assert vols["Badge"][0] == pytest.approx(6 * 1.2 * (1.0 + joint["depth"]), rel=0.02), "the foot is as deep as the pocket"
-    assert vols["_clash"] < 0.01
+    assert vols["_clash"] < 0.5
 
 
 def test_a_part_that_sits_in_its_host_is_held_by_its_shape_and_gets_a_gap(cmd, ladder):
@@ -204,14 +211,83 @@ def test_a_part_that_sits_in_its_host_is_held_by_its_shape_and_gets_a_gap(cmd, l
     assert joint["type"] == "seat" and joint.get("tight") is False, joint
     vols = _volumes(cmd, tmp, r)
     assert vols["Plug"][0] == pytest.approx(8 * 8 * 10, rel=0.01), "the part keeps its shape"
-    assert vols["_clash"] < 0.01
+    assert vols["_clash"] < 0.5
 
 
-def test_what_nothing_can_locate_is_glued_and_the_report_says_why(ladder):
-    _tmp, r = ladder
+def test_a_round_part_that_touches_along_a_line_gets_a_post(cmd, ladder):
+    tmp, r = ladder
     joint = next(j for j in r["joints"] if j["b_objects"][0] == "Rod")
-    assert joint["type"] == "glue" and "flat face" in joint["why"]
-    assert r["kit"]["glue"] == [{"part": joint["b"], "on": joint["a"], "why": joint["why"]}]
+    assert joint["type"] == "peg" and r["kit"]["glue"] == [], joint
+    vols = _volumes(cmd, tmp, r)
+    assert vols["Rod"][1] and vols["Rod"][0] > 3.1416 * 4 * 20 + 1
+
+
+HOUSE = """
+d = App.openDocument(WORK + "/car.FCStd")
+for o in list(d.Objects):
+    d.removeObject(o.Name)
+walls = Part.makeBox(80, 60, 40).cut(Part.makeBox(76, 56, 50, V(2, 2, 2)))
+for name, shape in (("Walls", walls), ("Lid", Part.makeBox(84, 64, 3, V(-2, -2, 40))),
+                    ("Ball", Part.makeSphere(6, V(40, 30, 8.4)))):
+    o = d.addObject("Part::Feature", name)
+    o.Shape = shape
+d.save()
+App.closeDocument(d.Name)
+COLORS = {"Walls": "#ffffff", "Lid": "#c8141a", "Ball": "#1450c8"}
+"""
+
+
+def test_a_lid_on_thin_walls_and_a_ball_with_a_hair_of_air_are_plugged(cmd, tmp_path):
+    r = run(cmd, tmp_path, extra=HOUSE, moving=False, printer=MONO, lang="en")
+    kinds = {j["b_objects"][0]: j["type"] for j in r["joints"]}
+    pair = next(j for j in r["joints"] if {"Walls", "Lid"} == {j["a_objects"][0], j["b_objects"][0]})
+    assert pair["type"] in ("tongue", "peg", "dowel"), r["joints"]
+    assert kinds["Ball"] in ("peg", "loose") and r["kit"]["glue"] == []
+    assert all(p["closed"] for p in r["pieces"])
+
+
+def test_a_part_that_cannot_be_pushed_in_is_printed_in(cmd, tmp_path):
+    extra = """
+d = App.openDocument(WORK + "/car.FCStd")
+core = Part.makeCylinder(4, 20, V(50, -20, 22), V(0, 1, 0)).fuse(Part.makeCylinder(8, 8, V(50, -14, 22), V(0, 1, 0)))
+o = d.addObject("Part::Feature", "Rivet")
+o.Shape = core
+d.Body.Shape = d.Body.Shape.cut(core)
+d.save()
+App.closeDocument(d.Name)
+COLORS["Rivet"] = "#ffffff"
+"""
+    r = run(cmd, tmp_path, extra=extra, moving=False)
+    body = next(p for p in r["prints"] if "Body" in p["objects"])
+    assert "Rivet" in body["objects"], "its thick middle is inside the body: no way in"
+    assert "Lamp" not in body["objects"], "what can be plugged still is"
+
+
+def test_a_trapped_part_that_must_stay_separate_is_named_and_not_glued(cmd, tmp_path):
+    extra = """
+d = App.openDocument(WORK + "/car.FCStd")
+core = Part.makeCylinder(4, 20, V(50, -20, 22), V(0, 1, 0)).fuse(Part.makeCylinder(8, 8, V(50, -14, 22), V(0, 1, 0)))
+o = d.addObject("Part::Feature", "Rivet")
+o.Shape = core
+d.Body.Shape = d.Body.Shape.cut(core)
+d.save()
+App.closeDocument(d.Name)
+COLORS["Rivet"] = "#ffffff"
+"""
+    r = run(cmd, tmp_path, extra=extra, moving=False, printer=MONO, lang="en")       # one colour a print: no printing in
+    joint = next(j for j in r["joints"] if j["b_objects"][0] == "Rivet")
+    assert joint["type"] == "check" and r["kit"]["no_way_in"] == [joint["b"]], joint
+    assert any("Rivet" in w and "no straight way in" in w for w in r["warnings"])
+
+
+def test_a_part_longer_than_the_bed_is_cut_and_plugged(cmd, tmp_path):
+    small = {"name": "Small", "bed": [70, 70, 70], "nozzle": 0.4, "slots": 1, "process": "fdm"}
+    r = run(cmd, tmp_path, moving=False, printer=small, lang="en")
+    halves = [p for p in r["prints"] if any(n.startswith("Body") for n in p["objects"])]
+    assert len(halves) == 2 and all(max(p["size_mm"]) <= 70 for p in halves), halves
+    assert all(p["plate"] for p in r["prints"]), [(p["id"], p["size_mm"], p["plate"]) for p in r["prints"]]
+    assert not r["kit"]["glue"], r["joints"]
+    assert sum(p["volume"] for p in halves) == pytest.approx(100 * 40 * 25, rel=0.02)
 
 
 def test_the_plan_is_the_same_kit_without_any_file(cmd, tmp_path, ladder):
@@ -403,5 +479,5 @@ def test_merging_shades_brings_a_model_within_the_slots_when_the_user_asks(cmd, 
         return set(next(p for p in r["prints"] if "Body" in p["objects"])["objects"])
 
     assert apart["kit"]["colours"] == 4 and len(main(apart)) < 4 and "merged_colours" not in apart["kit"]
-    assert merged["kit"]["colours"] == 2 and main(merged) == {"Body", "Roof", "Lamp", "Stripe"}, merged["kit"]
+    assert merged["kit"]["colours"] == 2 and main(merged) >= {"Body", "Roof", "Stripe"}, merged["kit"]
     assert len(merged["kit"]["merged_colours"]) == 2 and all(m["from"] != m["to"] for m in merged["kit"]["merged_colours"])

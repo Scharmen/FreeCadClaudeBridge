@@ -19,10 +19,10 @@ import Mesh
 import Part
 
 from . import plan, threemf
-from .common import CUT_KEEPS, THIN_SHARE, Item, Piece, _bbox_near, _safe_name, _say, _step
-from .joints import _apply_cuts, _apply_joints, _drop_dust, _join, _loose, _take
+from .common import CUT_KEEPS, THIN_SHARE, Item, Piece, V, _bbox_near, _safe_name, _say, _step
+from .joints import _apply_cuts, _apply_joints, _bridge, _drop_dust, _join, _loose, _plugs, _take
 from .moving import _plan_moving
-from .pieces import _centre, _make_pieces, _merge_thin, _touching
+from .pieces import _centre, _cut_to_bed, _make_pieces, _merge_thin, _overhang, _thickness, _touching
 from .writers import _best_pose, _closed, _connector_plate, _matrix, _mesh, _together, _triangles, _whole, _write_stl
 
 
@@ -111,12 +111,57 @@ def _contacts(pieces: list[Piece]) -> set[frozenset[str]]:
     return {frozenset((a.id, b.id)) for i, a in enumerate(pieces) for b in pieces[i + 1:]
             if a.rotor is b.rotor and _touching(a, b)}
 
-def _group(pieces: list[Piece], touching: set[frozenset[str]], slots: int, bed: list[float]) -> list[list[Piece]]:
+UPS = (V(0, 0, 1), V(0, 0, -1), V(0, 1, 0), V(0, -1, 0), V(1, 0, 0), V(-1, 0, 0))
+
+def _group(pieces: list[Piece], touching: set[frozenset[str]], slots: int, bed: list[float],
+           lim: dict[str, float]) -> list[list[Piece]]:
     by_id = {p.id: p for p in pieces}
     # by the space a body takes, not its material: a hollow shell leads its print, not the block inside it
-    bodies = [{"id": p.id, "color": p.color, "volume": _box_volume([p]), "lo": [p.box.XMin, p.box.YMin, p.box.ZMin],
-               "hi": [p.box.XMax, p.box.YMax, p.box.ZMax]} for p in pieces]
-    return [[by_id[i] for i in group] for group in plan.group_prints(bodies, [tuple(t) for t in touching], slots, bed)]
+    bodies = {p.id: {"id": p.id, "color": p.color, "volume": _box_volume([p]), "lo": [p.box.XMin, p.box.YMin, p.box.ZMin],
+                     "hi": [p.box.XMax, p.box.YMax, p.box.ZMax]} for p in pieces}
+    known: dict[tuple[str, ...], float] = {}
+
+    def best(ids: list[str], ups: tuple[Any, ...]) -> tuple[float, Any]:
+        rows = []
+        for up in ups:
+            key = (*sorted(ids), str(up))
+            if key not in known:
+                known[key] = _overhang([by_id[i] for i in ids], up)
+            rows.append((known[key], up))
+        return min(rows, key=lambda r: r[0])
+
+    def allowed(group: list[str], new: list[str], axis: str) -> bool:
+        """Printing the two together must not need more support than the group alone."""
+        return best([*group, *new], along(axis))[0] <= best(group, UPS)[0] + 0.02
+
+    def along(axis: str) -> tuple[Any, ...]:
+        return tuple(u for u in UPS if abs(u["xyz".index(axis)]) > 0.5)
+
+    worth: dict[str, float] = {}
+
+    def saving(pid: str) -> float:
+        """Minutes one part less is worth; much for one that would have to be glued or painted."""
+        if pid not in worth:
+            p = by_id[pid]
+            hosts = [by_id[o] for t in touching if pid in t for o in t if o != pid and o in by_id]
+            hosts = sorted((h for h in hosts if h.shape is not None), key=lambda h: -h.volume)[:3]
+            plugs = p.shape is not None and _thickness(p) >= THIN_SHARE * lim["min_thick"] and any(
+                _plugs(p, h, lim) for h in hosts)
+            small = max(p.box.XLength, p.box.YLength, p.box.ZLength) < plan.SMALL_PART
+            worth[pid] = plan.NO_JOINT_MIN if not plugs else plan.FIDDLY_MIN if small else plan.PART_MIN
+        return worth[pid]
+
+    out = []
+    for group in plan.group_prints(list(bodies.values()), [tuple(t) for t in touching], slots, bed, allowed=allowed,
+                                   saving=saving):
+        unit = [by_id[i] for i in group]
+        if len({p.color for p in unit}) > 1:
+            rows = [bodies[i] for i in group]
+            axes = sorted("zxy", key=lambda a: plan.axis_cost(rows, a))
+            limit = min(best(group, along(a))[0] for a in axes) + 0.02
+            unit[0].up = next(b[1] for b in (best(group, along(a)) for a in axes) if b[0] <= limit)
+        out.append(unit)
+    return out
 
 def _box_volume(unit: list[Piece]) -> float:
     box = App.BoundBox(unit[0].box)
@@ -128,6 +173,7 @@ def _split(items: list[Item], options: dict[str, Any], report: dict[str, Any], l
            folders: dict[str, str], out_dir: str, warn: list[str], lang: str) -> None:
     printer = options["printer"]
     slots, bed = int(printer["slots"]), printer["bed"]
+    room = [bed[0] - 2 * plan.MARGIN, bed[1] - 2 * plan.MARGIN, bed[2]]      # what a plate really holds
     plan_only = bool(options.get("plan_only"))
     moving = list(options.get("moving") or [])
     axle_names = {m["axle"] for m in moving if m.get("axle")}
@@ -145,10 +191,10 @@ def _split(items: list[Item], options: dict[str, Any], report: dict[str, Any], l
     for it in parts:
         it.color = colour_groups[it.name]
     report["colors"] = len(set(colour_groups.values()))
-    pieces = _make_pieces(fixed, bed)
+    pieces = _cut_to_bed(_make_pieces(fixed, room), room, warn, lang)
     for m in moving:
         group = [it for it in parts if it.name in m["objects"]]
-        for p in _make_pieces(group, bed):
+        for p in _make_pieces(group, room):
             p.rotor = m
             pieces.append(p)
     pieces.sort(key=lambda p: -p.volume)
@@ -164,15 +210,18 @@ def _split(items: list[Item], options: dict[str, Any], report: dict[str, Any], l
         near[a].add(b)
         near[b].add(a)
     # which bodies print together
-    units = _group([p for p in pieces if p.rotor is None], touching, slots, bed)
+    units = _group([p for p in pieces if p.rotor is None], touching, slots, room, lim)
     for m in moving:
-        units += _group([p for p in pieces if p.rotor is m], touching, slots, bed)
+        units += _group([p for p in pieces if p.rotor is m], touching, slots, room, lim)
     # a thin body that would be a print of its own goes into its neighbour instead
     alone = {u[0].id for u in units if len(u) == 1}
-    pieces, painted, into = _merge_thin(pieces, THIN_SHARE * lim["min_thick"], alone, near)
+    pieces, painted, into = _merge_thin(pieces, THIN_SHARE * lim["min_thick"], alone, near, room)
     report["painted"] = painted
-    for thin, host in into.items():
-        touching = {t for t in touching if thin not in t} | {frozenset((host, o)) for o in near[thin] if o != host}
+    def home(pid: str) -> str:
+        while pid in into:
+            pid = into[pid]
+        return pid
+    touching = {t for t in (frozenset(home(i) for i in pair) for pair in touching) if len(t) == 2}
     units = [u for u in units if u[0].id not in into]
     for u in units:
         for p in u:
@@ -188,7 +237,7 @@ def _split(items: list[Item], options: dict[str, Any], report: dict[str, Any], l
     volume = {uid: _box_volume(u) for uid, u in unit.items()}
     found = []
     for a, b in (sorted(t, key=lambda i: (volume[i], i)) for t in beside):       # the smaller print gets the peg
-        found.append(_join(a, b, unit, touching, options.get("join", "glue"), lim, lang))
+        found.append(_join(a, b, unit, touching, options.get("join", "glue"), lim, lang, warn))
     order: list[str] = []
     joints: list[dict[str, Any]] = []
     lengths: list[float] = []
@@ -206,7 +255,9 @@ def _split(items: list[Item], options: dict[str, Any], report: dict[str, Any], l
             {i: volume[i] for i in ids}, [(found[n][0]["a"], found[n][0]["b"], found[n][0]["type"] == "glue") for n in index], hub)
         order += part_order
         joints += [_take(found[index[n]], lengths, pending) for n in chosen]
-        joints += [_loose(uid, unit, lang) for uid in loose if rotor is None]
+        for uid in loose if rotor is None else []:
+            near_by = _bridge(uid, sorted(part_order[:part_order.index(uid)], key=lambda i: -volume[i]), unit, lim)
+            joints.append(_take(near_by, lengths, pending) if near_by else _loose(uid, unit, lang))
     _step(f"{len(joints)} joints")
     _apply_cuts(pieces, warn, lang)
     _apply_joints(pending, lang)
@@ -230,7 +281,10 @@ def _split(items: list[Item], options: dict[str, Any], report: dict[str, Any], l
         for p in members:
             p.closed = _closed(meshes[p.id])
             both.addMesh(meshes[p.id])
-        turn, support = _best_pose(both, tuple(a for p in members for a in p.pegs))
+        up = next((p.up for p in members if p.up is not None), None)
+        turn, support = _best_pose(both, tuple(a for p in members for a in p.pegs), up, room)
+        if up is not None:                                      # faces between two colours are not in the air
+            support = _overhang(members, up) > 0.02
         both.transform(_matrix(turn))
         box = both.BoundBox
         for m in meshes.values():
@@ -246,7 +300,7 @@ def _split(items: list[Item], options: dict[str, Any], report: dict[str, Any], l
                      **plan.color_layers([(p.color, meshes[p.id].BoundBox.ZMin, meshes[p.id].BoundBox.ZMax) for p in members])}
     _step("prints laid on the bed")
     number = 0
-    for group in plan.plate_groups({uid: set(info[uid]["colors"]) for uid in order}, slots):
+    for group in plan.plate_groups({uid: info[uid]["colors"] for uid in order}, slots):
         palette = list(dict.fromkeys(c for uid in group for c in info[uid]["colors"]))
         placed, too_big = plan.layout([(uid, *size[uid]) for uid in group], bed)
         for uid in too_big:
@@ -316,4 +370,19 @@ def _split(items: list[Item], options: dict[str, Any], report: dict[str, Any], l
         report["axles"] = {"count": len(axles), "items": axles,
                            "file": None if plan_only else _connector_plate(
                                pins, out_dir, folders["joints"], "Achsen" if lang == "de" else "Axles", printer)}
+    changes, purge = 0, 0.0
+    for number in {i["plate"] for i in info.values() if i["plate"]}:
+        rows = [(p.color, posed[uid][p.id].BoundBox.ZMin, posed[uid][p.id].BoundBox.ZMax)
+                for uid, members in unit.items() if info[uid]["plate"] == number for p in members]
+        spent = plan.color_layers(rows)
+        changes += spent["changes"]
+        purge += spent["purge_g"]
+    report["cost"] = plan.change_cost(changes, purge)
+    boxes = [(it.color, it.box) for it in parts]
+    one = plan.color_layers([(c, b.ZMin, b.ZMax) for c, b in boxes])
+    size = [max(getattr(b, a + "Max") for _, b in boxes) - min(getattr(b, a + "Min") for _, b in boxes) for a in "XYZ"]
+    possible = report["colors"] <= slots and all(s <= r for s, r in zip(size, room, strict=True))
+    report["one_print"] = {**plan.change_cost(one["changes"], one["purge_g"]), "possible": possible}
+    report["recommended"] = plan.one_print_or_kit(one, changes * plan.CHANGE_S / 60 + purge * plan.GRAM_MIN,
+                                                  len(unit), possible)
     report["kit"] = plan.kit_summary(report)

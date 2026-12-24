@@ -190,7 +190,8 @@ class PrintDialog(QtWidgets.QDialog):
         colors = len(set(plan.group_colors({o["name"]: o["color"] for o in self.items}).values()))
         fits = all(max(o["hi"][i] for o in self.items) - min(o["lo"][i] for o in self.items) <= s.value()
                    for i, s in enumerate(self.bed)) if self.items else True
-        self.split.setChecked(plan.split_needed(colors, self.slots.value(), fits))
+        changes = plan.color_layers([(o["color"], o["lo"][2], o["hi"][2]) for o in self.items])["changes"]
+        self.split.setChecked(plan.split_needed(colors, self.slots.value(), fits, changes))
 
     def _pick(self) -> None:
         path = QtWidgets.QFileDialog.getExistingDirectory(self, self.t["folder"], self.folder.text())

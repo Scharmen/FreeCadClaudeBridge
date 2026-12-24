@@ -127,7 +127,7 @@ class Views:
         for angle in self.ANGLES:
             scene = self._scene(angle)
             seen, alone = scene.visible(shown, new)
-            if seen and seen >= 0.5 * alone:
+            if seen and seen >= 0.35 * alone:
                 return scene
             if seen > most:
                 pick, most = scene, seen
@@ -204,6 +204,12 @@ def _spin() -> None:
         app.processEvents(QtCore.QEventLoop.ExcludeUserInputEvents)
 
 
+def _cost_line(t: dict[str, str], cost: dict[str, Any] | None) -> str:
+    if not cost or not cost["changes"]:
+        return t["cost_none"]
+    return t["cost"].format(n=cost["changes"], g=cost["purge_g"], h=cost["hours"])
+
+
 def build(report: dict[str, Any], folder: str, path: str) -> str:
     """Write the guide to `path` and return it."""
     lang = report.get("lang", "de")
@@ -221,12 +227,17 @@ def build(report: dict[str, Any], folder: str, path: str) -> str:
         if views:
             doc.picture(views.first.image((1000, 620)), 620)
         whole = report.get("whole")
+        if report.get("recommended"):
+            one, kit_cost = report["one_print"], report["cost"]
+            key = "advice_one" if report["recommended"] == "one" else "advice_kit" if one["possible"] else "advice_must"
+            doc.text(t[key].format(one=one["changes"], kit=kit_cost["changes"]), 24, True)
         doc.text(t["contents"], 28, True)
         if whole:
             size = whole["size_mm"]
             doc.text(t["whole_tip"].format(file=whole["file"], x=size[0], y=size[1], z=size[2], n=whole["colors"]))
             for number, color in enumerate(whole.get("palette", []), 1):
                 doc.text(f"{t['filament']} {number}: {plan.color_name(color, lang)} ({color})", 20, gap=4)
+            doc.text(_cost_line(t, whole.get("cost")), 20, gap=6)
             if not whole["fits"]:
                 doc.text(t["too_big_whole"], color="#b02020")
         together = report.get("together")
@@ -244,6 +255,7 @@ def build(report: dict[str, Any], folder: str, path: str) -> str:
                 doc.text(f"{t['axles']}: {together['axles']['count']} × {together['axles']['file']}", 20, gap=6)
             for line in plan.together_lines(t, together["moving"]):
                 doc.text(line, 22, gap=8)
+            doc.text(_cost_line(t, together.get("cost")), 20, gap=6)
             if not together["fits"]:
                 doc.text(t["too_big_whole"], color="#b02020")
         if not prints:
@@ -253,9 +265,11 @@ def build(report: dict[str, Any], folder: str, path: str) -> str:
             kit = report.get("kit") or plan.kit_summary(report)
             doc.text(t["kit_title"], 28, True)
             kinds = kit["joints"]
-            plugged = sum(n for k, n in kinds.items() if k not in ("glue", "loose"))
-            doc.text(t["kit_line"].format(prints=kit["prints"], plugged=plugged,
-                                          glue=kinds.get("glue", 0) + kinds.get("loose", 0)))
+            plugged = sum(n for k, n in kinds.items() if k not in ("glue", "loose", "rest", "check"))
+            doc.text(t["kit_line"].format(prints=kit["prints"], plugged=plugged))
+            doc.text(_cost_line(t, kit.get("cost")), 20, gap=6)
+            if kinds.get("glue"):
+                doc.text(t["kit_glue"].format(glue=kinds["glue"], list=", ".join(g["part"] for g in kit["glue"])), 20)
             for plate in report.get("plates", []):
                 doc.text(f"{t['plate']} {plate['number']} ({plate['color_name']}): {plate['file']}", 20, gap=6)
             for key, title in (("dowels", t["dowels"]), ("axles", t["axles"])):
@@ -298,7 +312,7 @@ def build(report: dict[str, Any], folder: str, path: str) -> str:
         need = [p["objects"][0] for p in prints if p.get("support")]
         if need:
             doc.text(t["support"].format(list=", ".join(need)))
-        if any(j["type"] in ("dowel", "peg", "pocket", "seat") for j in report.get("joints", [])):
+        if any(j["type"] in ("dowel", "peg", "tongue", "pocket", "seat") for j in report.get("joints", [])):
             doc.text(t["fit_test"])
         if any(j.get("tight") for j in report.get("joints", [])):
             doc.text(t["tight"])

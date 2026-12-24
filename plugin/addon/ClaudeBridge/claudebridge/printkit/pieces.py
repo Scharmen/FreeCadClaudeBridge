@@ -9,7 +9,7 @@ from typing import Any
 import FreeCAD as App
 import Part
 
-from .common import TOUCH, Geo, Item, Piece, V, _bbox_near
+from .common import TOUCH, Geo, Item, Piece, V, _bbox_near, _say
 
 
 def _touching(a: Geo, b: Geo) -> bool:
@@ -76,14 +76,100 @@ def _make_pieces(items: list[Item], bed: list[float]) -> list[Piece]:
             pieces.append(current)
     return pieces
 
+def _cut_to_bed(pieces: list[Piece], bed: list[float], warn: list[str], lang: str) -> list[Piece]:
+    """A part bigger than the bed is cut where the cut shows and weighs least: near its middle, on a small section,
+    best where the model has an edge anyway. The two halves plug together like any other parts."""
+    out: list[Piece] = []
+    queue = [(p, 0) for p in pieces]
+    while queue:
+        p, times = queue.pop(0)
+        size = sorted((p.box.XLength, p.box.YLength, p.box.ZLength))
+        if p.shape is None or times >= 4 or all(s <= b for s, b in zip(size, sorted(bed), strict=True)):
+            out.append(p)
+            continue
+        halves = _halves(p)
+        if halves is None:
+            out.append(p)
+            continue
+        names = p.labels
+        for n, shape in enumerate(halves, 1):
+            head = p.items[0]
+            half = Piece([Item(head.name, f"{names[0]} {'ab'[n - 1]}", p.color, shape)])
+            queue.append((half, times + 1))
+        warn.append(_say(lang, f"{names[0]} ist größer als der Bauraum und wurde geteilt; die Hälften werden gesteckt.",
+                         f"{names[0]} is larger than the build volume and was cut in two; the halves plug together."))
+    return out
+
+def _halves(p: Piece) -> tuple[Any, Any] | None:
+    box = p.box
+    axis = max("XYZ", key=lambda a: getattr(box, a + "Length"))
+    k = "XYZ".index(axis)
+    lo, length = getattr(box, axis + "Min"), getattr(box, axis + "Length")
+    grid = [lo + length * (0.3 + 0.05 * n) for n in range(9)]
+    edges = {round(getattr(f.BoundBox, axis + "Min"), 3) for f in p.shape.Faces
+             if isinstance(f.Surface, Part.Plane) and getattr(f.BoundBox, axis + "Length") < 1e-3}
+    edges = {e for e in edges if 0.3 <= (e - lo) / length <= 0.7}
+
+    def side(at: float) -> Any:
+        size = [box.XLength + 2, box.YLength + 2, box.ZLength + 2]
+        size[k] = at - lo + 1
+        return Part.makeBox(*size, V(box.XMin - 1, box.YMin - 1, box.ZMin - 1))
+
+    def cost(at: float) -> float:
+        try:
+            cut = sum(Part.Face(w).Area for w in p.shape.slice(V(*(1.0 if n == k else 0.0 for n in range(3))), at) if w.isClosed())
+        except (Part.OCCError, RuntimeError):
+            return math.inf
+        if cut < 20:
+            return math.inf                                    # nothing to put a joint on
+        return cut * (1 + abs(at - lo - length / 2) / length) * (0.6 if at in edges else 1.0)
+
+    for at in sorted([*grid, *sorted(edges)[:20]], key=cost)[:6]:
+        try:
+            one, two = p.shape.common(side(at)), p.shape.cut(side(at))
+        except Part.OCCError:
+            continue
+        if one.isValid() and two.isValid() and one.Solids and two.Solids \
+                and abs(one.Volume + two.Volume - p.shape.Volume) < 1e-3 * p.shape.Volume:
+            return one, two
+    return None
+
+def _overhang(parts: list[Piece], up: Any) -> float:
+    """The share of the surface that hangs in the air when the parts print together with `up` up."""
+    data = []
+    for p in parts:
+        verts, tris = p._cached("coarse", lambda p=p: p.shape.tessellate(0.3)) if p.shape is not None else p.mesh.Topology
+        data.append((p, verts, tris))
+    low = min(v.dot(up) for _p, verts, _t in data for v in verts)
+    total = loose = 0.0
+    for p, verts, tris in data:
+        for t in tris:
+            a, b, c = (verts[i] for i in t)
+            n = (b - a).cross(c - a)
+            area = n.Length / 2
+            total += area
+            if area < 1e-9 or n.dot(up) / (2 * area) >= -0.707 or min(q.dot(up) for q in (a, b, c)) - low < 0.3:
+                continue
+            mid = (a + b + c) * (1 / 3)
+            tests = [mid, *((mid + q) * 0.5 for q in (a, b, c))]
+            held = sum(any(o is not p and o.shape is not None and o.surface.near(tuple(q), 0.35) for o in parts) for q in tests)
+            loose += area * (1 - held / len(tests))
+    return loose / total if total else 0.0
+
 def _thickness(p: Piece) -> float:
     if p.shape is None:
         return math.inf
     area = p._cached("area", lambda: float(p.shape.Area))
     return 2 * p.volume / area if area > 0 else math.inf
 
+def _shared_box(a: Piece, b: Piece) -> float:
+    """How much of the boxes of the two lies on each other, as the area of the two longest sides."""
+    sides = sorted(min(getattr(a.box, k + "Max"), getattr(b.box, k + "Max")) - max(getattr(a.box, k + "Min"), getattr(b.box, k + "Min"))
+                   for k in "XYZ")
+    return max(sides[1], 0.0) * max(sides[2], 0.0)
+
 def _merge_thin(pieces: list[Piece], min_thick: float, alone: set[str],
-                near: dict[str, set[str]]) -> tuple[list[Piece], list[str], dict[str, str]]:
+                near: dict[str, set[str]], bed: list[float]) -> tuple[list[Piece], list[str], dict[str, str]]:
     """A piece too thin for a print of its own goes into its biggest neighbour; the guide says to paint it.
 
     Only pieces in `alone` are looked at: a thin piece inside a multi-colour print is printed in its colour.
@@ -95,8 +181,9 @@ def _merge_thin(pieces: list[Piece], min_thick: float, alone: set[str],
         if thin.rotor or _thickness(thin) >= min_thick:
             continue
         beside = [by_id[i] for i in near.get(thin.id, ()) if i in by_id and i not in into]
-        for host in sorted((p for p in beside if not p.rotor and p.shape is not None), key=lambda p: -p.volume):
-            joined = _fuse(host.shape, thin.shape)
+        for host in sorted((p for p in beside if not p.rotor and p.shape is not None),
+                           key=lambda p: (-round(_shared_box(p, thin), 1), -p.volume)):       # where most of it lies
+            joined = _fuse(host.shape, thin.shape) if _fits_together(host.box, thin.box, bed) else None
             if joined is not None:
                 host.shape = joined
                 host.items += thin.items

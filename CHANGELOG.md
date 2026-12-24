@@ -1,5 +1,15 @@
 # Changelog
 
+## Unreleased – print kits that plug together, with few filament changes
+
+- The kit is split by what it costs. For every colour next to a print the export weighs printing it in (filament changes, counted layer by layer) against a part that plugs in (handling, 25 minutes a part, 40 for one under 8 mm). It used to put as many colours into one print as the printer has slots, which changed filament on most layers. Measured on four models, filament changes as one print and as the kit: dollhouse 1238 to 24, toy car 372 to 38, play board 567 to 0, Tonie house 91 to 1.
+- Every plate has one main colour, so the printer does not change filament between parts.
+- Joints plug instead of being glued: pins, seats, keyed pegs with crush ribs, tongue and groove, pockets, round posts, the model's own hooks, or parts that rest. The export tests that a part can be pushed in on a straight line; what cannot be plugged is printed in. The four models need no glue. A part that has to stay separate but has no straight way in is named in the guide and in `no_way_in` instead of being glued (one part each in the dollhouse and the play board). The fits are calculated and not yet tested in a real print.
+- A part that is too big for the bed is cut near the middle, best at an edge the model has, and the halves plug together.
+- The guide and `print_export` (`recommended`, `one_print`, `cost`) say whether one print or the kit makes more sense, with filament changes, grams and hours. These are estimates.
+- The guide puts a wheel together first and then presses it on the axle.
+- No slicer is needed, started or contacted for any of this; the calculation is part of the addon.
+
 ## 1.23.2 – print guide: wheels turn, nothing hidden
 
 - Print guide: a wheel is never glued. When the model had its own axle bore, the steps of the kit said "Put TyreRR in its place and glue it" and left the axle out. They now say to slide the axle through and press the wheel on; other moving parts are put in place so that they can turn.

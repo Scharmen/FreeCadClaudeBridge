@@ -355,8 +355,9 @@ def print_export(args: dict[str, Any], ex: Any) -> dict[str, Any]:
         return {"printer": printer[0], "mode": mode, "slots": printer[1]["slots"], **report["kit"],
                 "moving": len(report.get("moving") or []),
                 "warnings": [str(w)[:200] for w in report.get("warnings") or []][:10],
-                "note": "Nothing was written. Fewer prints: keep colours within the slots or merge shades. No glue: "
-                        "give small parts a flat face on their host with 2 mm of material behind it."}
+                "note": "Nothing was written. recommended weighs one print's filament changes against plugging parts. "
+                        "Fewer changes: flat colour details. Plugs: a flat face on the host, 2 mm of material behind "
+                        "it, a straight way in."}
     folder = os.path.abspath(os.path.expanduser(str(args.get("folder") or os.path.join(project_folder(doc), "print"))))
     result = dialog.export_responsive(doc, options, folder, pacing.qt_pump())
     if not result.get("ok"):
@@ -369,7 +370,8 @@ def print_export(args: dict[str, Any], ex: Any) -> dict[str, Any]:
     return {"folder": folder, "printer": printer[0], "mode": mode, "prints": result["pieces"],
             "files": files[:30], **({"more_files": len(files) - 30} if len(files) > 30 else {}),
             "whole_fits_bed": bool((report.get("whole") or {}).get("fits")),
-            **({"joints": kit["joints"], "glue": kit["glue"][:6], "colour_change_layers": kit["colour_change_layers"]}
+            **({"joints": kit["joints"], "glue": kit["glue"][:6], "cost": kit["cost"], "one_print": kit["one_print"],
+                "recommended": kit["recommended"]}
                if kit else {}),
             "moving": [m.get("label") or m.get("objects") for m in report.get("moving") or []][:12],
             "warnings": [str(w)[:200] for w in report.get("warnings") or []][:10],

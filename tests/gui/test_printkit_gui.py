@@ -117,18 +117,25 @@ _result = dialog.export_now(doc, opts, {str(folder)!r})
     assert (folder / report["together"]["file"]).is_file()
 
 
-def test_the_dialog_splits_by_default_only_when_one_print_cannot_work():
+def test_the_dialog_splits_by_default_when_one_print_cannot_work_or_changes_colour_all_the_time():
     r = py("""
 from claudebridge.printkit import dialog
+d = dialog.PrintDialog(doc)
+d.printer.setCurrentText("Bambu Lab P1S / X1C")
+wheels = d.split.isChecked()
+d.deleteLater()
+for o in doc.Objects:
+    if o.Name.startswith(("Tyre", "Rim")):
+        o.ViewObject.Visibility = False
 d = dialog.PrintDialog(doc)
 d.printer.setCurrentText("Bambu Lab P1S / X1C")
 many = d.split.isChecked()
 d.printer.setCurrentText("Creality Ender 3")
 one = d.split.isChecked()
 d.deleteLater()
-_result = [many, one]
+_result = [wheels, many, one]
 """)
-    assert r == [False, True]
+    assert r == [True, False, True], "wheels in two colours, a roof on a body, one colour at a time"
 
 
 def test_the_guide_is_written_in_both_languages(tmp_path):

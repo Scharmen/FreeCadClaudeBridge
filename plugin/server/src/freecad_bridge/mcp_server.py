@@ -299,8 +299,8 @@ async def export(path: str, objects: list[str] | None = None,
 async def print_export(printer: str = "Anycubic Kobra S1", mode: Literal["whole", "split", "plan"] = "whole",
                        join: Literal["glue", "pins"] = "pins", folder: str | None = None, lang: str = "en",
                        merge_colours: bool = False, doc: str | None = None, instance: int | None = None) -> str:
-    """Print files of the coloured model into print/: 3MF, PDF guide. split: multi-colour kit
-    with pegs; plan: its numbers only. Never build 3MF by hand."""
+    """Print files of the coloured model into print/: 3MF, PDF guide. split: kit that
+    plugs together; plan: its numbers, no files. Never build 3MF by hand."""
     return await _call("print_export", {"printer": printer, "mode": mode, "join": join, "folder": folder,
                                         "lang": lang, "merge_colours": merge_colours, "doc": doc}, timeout_s=900,
                        instance=instance)

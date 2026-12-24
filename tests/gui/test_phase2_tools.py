@@ -117,7 +117,7 @@ def test_api_help_variants():
     t = call("api_help", target="PartDesign::Pad")
     length = next(p for p in t["properties"] if p["name"] == "Length")
     assert length["type"].startswith("App::PropertyLength") and length.get("doc")
-    py("doc.addObject('Part::Box','Box')")
+    py("doc.addObject('Part::Box','Box')\nApp.setActiveDocument(doc.Name)")      # it looks in the active document
     o = call("api_help", target="Box")
     assert o["type"] == "Part::Box" and any(p["name"] == "Height" for p in o["properties"])
     assert "ClaudeApiHelp" not in [d["name"] for d in call("status")["documents"]]

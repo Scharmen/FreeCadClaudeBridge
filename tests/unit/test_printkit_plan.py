@@ -96,7 +96,7 @@ def test_every_text_exists_in_both_languages(lang):
     assert set(plan.TEXT[lang]) == set(plan.TEXT["de"]) == set(plan.TEXT["en"])
 
 
-def test_only_the_hub_goes_on_the_axle_and_the_tyre_is_glued_to_it():
+def test_the_tyre_goes_on_the_rim_first_and_only_the_hub_goes_on_the_axle():
     t = plan.TEXT["en"]
     name = {"rim": "Rim", "tyre": "Tyre", "body": "Body"}
     spin = {"type": "through", "axle": "Axle", "pieces": ["rim", "tyre"], "hub": ["rim"]}
@@ -105,9 +105,10 @@ def test_only_the_hub_goes_on_the_axle_and_the_tyre_is_glued_to_it():
     done: set[str] = set()
     rim = plan.step_lines(t, "rim", joints, {"body"}, name, moving, done)
     tyre = plan.step_lines(t, "tyre", joints, {"body", "rim"}, name, moving, done)
-    assert any("through the bores" in x for x in rim) and any("onto the end of Axle" in x for x in rim)
-    assert tyre == ["Glue Tyre to Rim."]
-    other = plan.step_lines(t, "rim", [], {"body"}, name, moving, done)
+    assert len(rim) == 1 and "Axle" not in rim[0], "the wheel is put together on its own first"
+    assert tyre[0] == "Glue Tyre to Rim."
+    assert "through the bores" in tyre[1] and "Rim" in tyre[2] and "onto the end of Axle" in tyre[2]
+    other = plan.step_lines(t, "tyre", joints, {"body", "rim"}, name, moving, done)
     assert not any("through the bores" in x for x in other), "the axle goes in once"
 
 

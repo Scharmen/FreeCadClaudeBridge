@@ -56,13 +56,17 @@ def _matrix(turn: tuple[float, float, float]) -> Any:
     place = App.Placement(V(0, 0, 0), App.Rotation(V(1, 0, 0), turn[0]).multiply(App.Rotation(V(0, 1, 0), turn[1])))
     return place.toMatrix()
 
-def _best_pose(mesh: Any, pegs: tuple[Any, ...] = ()) -> tuple[tuple[float, float, float], bool]:
+def _best_pose(mesh: Any, pegs: tuple[Any, ...] = (), up: Any = None,
+               room: list[float] | None = None) -> tuple[tuple[float, float, float], bool]:
     """Which face down needs least support, and whether it still needs support. Pegs should point up: lying, their
-    underside comes out rough and they fit badly; pointing down, the part would stand on them."""
+    underside comes out rough and they fit badly; pointing down, the part would stand on them. up: the only side that
+    may point up, for a print whose colours change on few layers just that way. room: what the plate holds; a side on which the part does not fit is out."""
     best = None
     data = [(f.Normal, f.Area, f.Points) for f in mesh.Facets]
     for turn in ORIENTATIONS:
         rot = App.Rotation(V(1, 0, 0), turn[0]).multiply(App.Rotation(V(0, 1, 0), turn[1]))
+        if up is not None and rot.multVec(up).z < 0.99:
+            continue
         rows = [(rot.multVec(V(*n)), a, min(rot.multVec(V(*q)).z for q in pts), max(rot.multVec(V(*q)).z for q in pts))
                 for n, a, pts in data]
         low = min(r[2] for r in rows)
@@ -71,8 +75,11 @@ def _best_pose(mesh: Any, pegs: tuple[Any, ...] = ()) -> tuple[tuple[float, floa
         over = sum(a for n, a, z0, z1 in rows if n.z < -0.707 and z1 - low >= 0.3)
         total = sum(r[1] for r in rows) or 1.0
         # a usable foot first, then little support; height counts, since tall parts on a small foot fail
+        flat = [max(rot.multVec(V(*q))[k] for _n, _a, pts in data for q in pts)
+                - min(rot.multVec(V(*q))[k] for _n, _a, pts in data for q in pts) for k in (0, 1)] if room else []
+        misses = bool(room) and (high - low > room[2] or any(s > r for s, r in zip(sorted(flat), sorted(room[:2]), strict=True)))
         peg = sum(0.0 if rot.multVec(a).z > 0.9 else 0.6 if rot.multVec(a).z < -0.5 else 0.25 for a in pegs)
-        score = (base < MIN_BASE, over / total + 0.3 * (high - low) / mesh.BoundBox.DiagonalLength - 0.5 * base / total + peg)
+        score = (misses, base < MIN_BASE, over / total + 0.3 * (high - low) / mesh.BoundBox.DiagonalLength - 0.5 * base / total + peg)
         if best is None or score < best[0]:
             best = (score, turn, base < MIN_BASE or over > 0.02 * total)
     return best[1], best[2]
@@ -94,8 +101,10 @@ def _write_assembled(parts: list[tuple[str, int, Any]], name: str, palette: list
         together.addMesh(m)
     together.translate(*shift)
     together.write(os.path.join(out_dir, base + ".stl"))
+    spent = plan.color_layers([(palette[slot - 1], m.BoundBox.ZMin, m.BoundBox.ZMax) for _, slot, m in parts])
     return {"file": base + ".3mf", "stl": base + ".stl", "size_mm": [round(s, 1) for s in size],
-            "fits": all(s <= b for s, b in zip(size, bed, strict=True)), "colors": len(palette), "palette": palette}
+            "fits": all(s <= b for s, b in zip(size, bed, strict=True)), "colors": len(palette), "palette": palette,
+            "cost": plan.change_cost(spent["changes"], spent["purge_g"])}
 
 def _whole(items: list[Item], printer: dict[str, Any], name: str, out_dir: str, folder: str,
            lang: str = "de") -> dict[str, Any]:
