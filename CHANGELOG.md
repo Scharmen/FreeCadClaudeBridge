@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased – see what Claude compares and reads
+## 1.25.0 – see what Claude compares and reads
 
 - The chat shows the pictures Claude compares: your picture next to the model, with the file's name, the view, and the site it was loaded from when Claude used `curl` or `wget` with a file name. Other pictures Claude looks at appear smaller, each once per answer; a click opens one in full size.
 - Web access is visible: the page Claude reads and what it looks for, the hits of a web search, and addresses in shell commands and scripts, all as links.
