@@ -4,9 +4,9 @@ Design **models for 3D printing by chat**: describe what you want to Claude in a
 
 The main focus of this project is printable models: toys, storage, figures, scale models and spare parts that come out of the printer ready to use.
 
-![FreeCAD with the Claude panel next to an Audi RS5 at 1:24 that Claude built from photos](docs/images/freecad-rs5.png)
+![FreeCAD with an Audi RS5 at 1:24 and the Claude panel, which lists the parts that are delicate to print](docs/images/freecad-window.png)
 
-*An Audi RS5 at 1:24 (68 parts), built by Claude from photos for printing. Real screenshot, FreeCAD 1.1 on macOS.*
+*An Audi RS5 at 1:24 (85 parts), built by Claude from photos, and Claude's answer to which details are delicate to print. FreeCAD 1.1 on macOS; the 3D view is FreeCAD's own image export.*
 
 ## Made by chat
 
@@ -14,10 +14,10 @@ Each built from a few sentences in the chat panel (renders of the real files):
 
 | | |
 |---|---|
-| ![A modular Duplo-compatible dollhouse with furniture in every room](docs/images/gallery-dollhouse.png) | ![A storage house for Tonie figures](docs/images/gallery-tonie-house.png) |
+| ![A modular Duplo-compatible dollhouse with furniture in every room](docs/images/model-dollhouse.png) | ![A storage house for Tonie figures](docs/images/model-tonie-house.png) |
 | **Dollhouse** for a two-year-old: three modules that click together, furnished rooms | **Tonie storage house:** a slot for every figure, tiled roof |
-| ![A 20 × 20 cm Duplo-compatible play board with a house, trees and a river](docs/images/gallery-playboard.png) | ![A sculpted Labrador on a base](docs/images/gallery-labrador.png) |
-| **Play board:** 20 × 20 cm Duplo-compatible tiles | **Labrador:** a sculpted figure, one watertight print |
+| ![A 20 × 20 cm Duplo-compatible play board with a house, trees and a river](docs/images/model-playboard.png) | ![The Audi RS5 at 1:24 from the front](docs/images/rs5-front.png) |
+| **Play board:** 20 × 20 cm Duplo-compatible tiles | **Audi RS5** at 1:24, built from photos ([rear view](docs/images/rs5-rear.png)) |
 
 ## Install
 
@@ -52,8 +52,11 @@ The setup window checks what is missing, offers to install it, then adds the `fr
 - **Conversations belong to models:** clicking one opens its model and continues the same session. For a model in parts, ask for **sub chats** ("open sub chats for the roof and the ground floor", or `/sub Roof`): each starts with the main chat's history and changes only its part.
 - **One folder per model:** `~/Documents/FreeCAD Projects/<Name>/` with the model, `exports/`, `print/` and `references/`.
 - **From pictures:** drop a photo or sketch into the chat; Claude can trace it, turn it into a relief, or compare the model against it.
+- **See what changed:** after an answer that changed the model, the chat shows it before and after with the changes outlined, and buttons to export or check it without Claude.
 - **Model, effort, permissions** above the chat; hover over any control for what it does. The header shows your plan and usage.
 - **In Claude Code:** just ask; the `freecad` tools talk to the running FreeCAD.
+
+![The chat with pictures of the car before and after its rims changed colour, and the buttons Export 3MF, Only the selected part and Check print](docs/images/panel-before-after.png)
 
 ## Printing
 
