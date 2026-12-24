@@ -1,11 +1,11 @@
 # Changelog
 
-## 1.23.1 – the sign-in window opens for every login error (unreleased)
+## 1.23.1 – the sign-in window opens for every login error
 
 - "Failed to authenticate: this login reached its time limit and cannot be renewed" was shown in the chat instead of opening the sign-in window: the panel only knew some of Claude Code's wordings. It now goes by the mark Claude Code puts on such an answer (`authentication_failed`), whatever the words are.
 - The window shows the way in three steps, with the current one in bold. If signing in there fails, it copies the command for a terminal.
 
-## 1.23.0 – sign in from FreeCAD, see what changed (unreleased)
+## 1.23.0 – sign in from FreeCAD, see what changed
 
 - When Claude Code's login has ended ("OAuth refresh token is no longer valid; run /login"), the chat panel opens a sign-in window. It runs `claude auth login`, which opens the browser; a code field covers browsers that show one, and an API key can be entered instead. The message that could not be sent is kept and sent afterwards. It used to be lost behind an error naming a command that only exists in a terminal. Also in the ⚙ menu: Sign in to Claude….
 - Before and after: an answer that changed the model shows both pictures from the user's own view, with the changed places outlined (setting `chat.before_after`). If the change is not visible from there, the whole model is shown. The pictures stay on this computer and cost no tokens.
@@ -13,7 +13,7 @@
 - 📁 lists the files of the open model, newest first, with search, Open and Show in Finder.
 - A new build of the same version is noticed: the panel says that FreeCAD must be restarted to load it, and the version's hover text says when it was installed.
 
-## 1.22.0 – long chats that stay cheap, no lost work (unreleased)
+## 1.22.0 – long chats that stay cheap, no lost work
 
 - The chat panel saves the models Claude changed after each answer (setting `chat.autosave`, on by default). Work that lived only in the open FreeCAD was lost when FreeCAD closed, as happened to a whole day on the play board's connector test; a model without a file gets a note to save it. The bridge's safety copies stay as well.
 - A sub chat whose part is missing from the model says why that usually happens and offers the newest safety copy that still has the part (found by reading the copies' `Document.xml`), opened as a separate, unsaved document. It used to say only "no longer in the model".
