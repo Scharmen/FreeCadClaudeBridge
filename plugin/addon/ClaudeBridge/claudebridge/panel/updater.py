@@ -113,18 +113,25 @@ class UpdatesMixin:
             self._note("Checking for a newer ClaudeBridge…")
         threading.Thread(target=work, name="ClaudeBridge update check", daemon=True).start()
 
+    def _show_version(self) -> None:
+        from .. import __version__
+        from ..addon import installed_when
+
+        self.version_label.setText(f"v{__version__}")
+        self.version_label.setToolTip(f"ClaudeBridge {__version__}{installed_when()}. After an update, restart "
+                                      "FreeCAD to load the new version.")
+
     def _show_update_state(self, latest: str) -> None:
         from .. import __version__
 
         if updates.is_newer(latest, __version__):
             self.update_available = latest
             self.version_label.setText(f"<a href='update:' style='color:{look.ACCENT}'>Update to {latest}</a>")
-            self.version_label.show()
             self.version_label.setToolTip(f"ClaudeBridge {latest} is available; you run {__version__}. "
                                           "Click to update the plugin and the addon.")
         else:
             self.update_available = None
-            self.version_label.hide()
+            self._show_version()
 
     # ----- the update
 
@@ -230,6 +237,5 @@ class UpdatesMixin:
                 return
             self._update_noted = True              # the "installed, restart" note below replaces the usual one
             self.version_label.setText(f"{version} installed")
-            self.version_label.show()
             self.version_label.setToolTip("Restart FreeCAD to load the new version.")
             self._note(f"ClaudeBridge {version} is installed. Save your work and restart FreeCAD to load it.")

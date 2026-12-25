@@ -317,6 +317,25 @@ def test_one_button_sends_and_stops(panel):
     assert py(PANEL + "p.input.clear()\np._busy(False)\n" + look) == ["Send", "true"]
 
 
+def test_the_title_row_always_shows_the_version(panel):
+    got = py(PANEL + """
+import claudebridge
+label, own = p.version_label, claudebridge.__version__
+waiting = p.update_available
+_result = {"own": own, "start": [label.text(), label.isHidden(), label.toolTip()]}
+p._show_update_state("99.0.0")
+_result["newer"] = [label.text(), label.isHidden(), label.toolTip()]
+p._show_update_state(own)
+_result["current"] = [label.text(), label.isHidden(), label.toolTip()]
+p.update_available = waiting
+""")
+    for state in ("start", "current"):
+        text, hidden, tip = got[state]
+        assert text == f"v{got['own']}" and not hidden and got["own"] in tip
+    text, hidden, tip = got["newer"]
+    assert "Update to 99.0.0" in text and not hidden and got["own"] in tip
+
+
 def test_model_effort_and_permissions_are_chosen_in_the_chips(panel):
     old = py(PANEL + "P = common._params()\n_result = [P.GetString('Model', 'default'), P.GetString('Effort', '')]")
     try:

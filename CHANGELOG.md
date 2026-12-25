@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased – the version is back in the title row
+
+- The chat shows the running ClaudeBridge version in its title row again. Since 1.26.0 it was only in the menu, and the title row showed a version only when an update was waiting.
+
 ## 1.26.1 – saved after every step
 
 - The chat saves the model after each step of Claude that changed it, not only when the answer is done. A model that takes long to save is saved less often, so that saving takes at most about a tenth of the time. FreeCAD's backup file (`.FCBak`) keeps the model as it was before the answer. `chat.autosave` = 0 switches saving off.

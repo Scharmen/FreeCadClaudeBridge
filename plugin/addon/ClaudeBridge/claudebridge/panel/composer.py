@@ -82,9 +82,12 @@ class ComposerMixin:
             label.setSizePolicy(QtWidgets.QSizePolicy.Ignored, QtWidgets.QSizePolicy.Fixed)
             names.addWidget(label)
         head.addLayout(names, 1)
-        self.version_label = QtWidgets.QLabel()                # only there when a new version waits
+        self.version_label = QtWidgets.QLabel()                # the running version, or the update that waits
+        self.version_label.setObjectName("muted")
+        self.version_label.setFont(small)
+        self.version_label.setContentsMargins(0, 0, 4, 0)
         self.version_label.linkActivated.connect(lambda _url: self.update_addon())
-        self.version_label.hide()
+        self._show_version()
         head.addWidget(self.version_label)
         self.new_btn = self._icon_button("plus", "New conversation", lambda: self.new_conversation())
         head.addWidget(self.new_btn)
