@@ -153,6 +153,18 @@ def test_yes_mode_never_asks():
     assert "started" not in calls, "--yes does not start FreeCAD on its own"
 
 
+def test_yes_mode_starts_no_sign_in_while_something_else_is_missing():
+    """The installer has to run again anyway; a sign-in nobody answers held it up for ten minutes."""
+    s = FakeSystem(logged_in=False)
+    rc, _ = run(s, installs=(), yes=True)
+    assert rc == 1
+    assert not any("login" in c for c in s.commands)
+    assert "Not signed in to Claude" in s.text()
+    s = FakeSystem(logged_in=False)
+    run(s, yes=True)
+    assert any("login" in c for c in s.commands), "with everything else there, the sign-in still opens"
+
+
 def test_desktop_detection_paths(tmp_path, monkeypatch):
     app = tmp_path / "Applications" / "Claude.app"
     app.mkdir(parents=True)

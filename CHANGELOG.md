@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased – the installer does not wait for a sign-in in vain
+
+- Installer with `--yes`: when FreeCAD or Claude Desktop is missing, it says so right away instead of opening the Claude sign-in first. Without anyone to sign in, it used to wait ten minutes.
+
 ## 1.26.2 – the version is back in the title row
 
 - The chat shows the running ClaudeBridge version in its title row again. Since 1.26.0 it was only in the menu, and the title row showed a version only when an update was waiting.

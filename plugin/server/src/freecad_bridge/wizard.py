@@ -236,8 +236,10 @@ def run_wizard(system: System, discover: Callable[..., list[installer.FreeCADIns
         if not status.get("loggedIn"):
             system.say(f"{bad} Not signed in to Claude")
             system.step("login", "running", "Not signed in to Claude")
+            # --yes: with something else missing the installer runs again anyway, and a sign-in that nobody
+            # answers would hold it up until the time limit.
             if confirm("Sign in now? A browser window opens; use the same account as in Claude Desktop.",
-                       True, True):
+                       True, not missing):
                 system.run([claude, "auth", "login"], interactive=True)
                 status = auth_status(system, claude)
         if status.get("loggedIn"):
