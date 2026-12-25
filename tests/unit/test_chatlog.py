@@ -142,3 +142,23 @@ def test_no_emoji_in_the_panels_own_texts():
     found = [f"{p.name}:{i}" for p in panel.glob("*.py") if p.name != "prompts.py"
              for i, line in enumerate(p.read_text(encoding="utf-8").splitlines(), 1) if emoji.search(line)]
     assert found == []
+
+
+def test_every_step_has_an_icon_for_its_kind_that_exists():
+    from pathlib import Path
+
+    drawn = set(re.findall(r'^    "(\w+)": \'<', Path(look.__file__).with_name("icons.py").read_text(encoding="utf-8"),
+                           re.M))
+    assert {look.step_icon(n) for n in [*look.STEP_TEXTS, "check_fit", "something_new", "thinking"]} <= drawn
+    assert {"info", "warn", "edit", "file", "check"} <= drawn
+    html = chatlog.details(filled().items[1])
+    assert "icon:eye:" in html and "icon:code:" in html
+    assert "icon:" not in filled().dumps(look.theme()).split("-->", 1)[1], "an older panel cannot draw them"
+
+
+def test_decorating_emoji_go_and_status_emoji_become_signs():
+    md = ("## 🧩 Roofs\n- 🏠 **Left** roof\n- **📐 Size** ok\n\n| 🧱 Part | Status |\n|---|---|\n"
+          "| 🚪 Door | ✅ present |\n"
+          "| Wall | ⚠️ thin |\n\nA sign with a 🦊 on it\n```\n🧩 = 1\n```")
+    assert look.calm(md) == ("## Roofs\n- **Left** roof\n- **Size** ok\n\n| Part | Status |\n|---|---|\n"
+                             "| Door | ✓ present |\n| Wall | ▲ thin |\n\nA sign with a 🦊 on it\n```\n🧩 = 1\n```")

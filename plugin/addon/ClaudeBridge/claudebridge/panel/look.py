@@ -6,6 +6,7 @@ imports: unit-tested.
 from __future__ import annotations
 
 import html
+import re
 from typing import Any
 
 ACCENT = "#d97757"          # Claude's orange
@@ -28,6 +29,36 @@ STEP_TEXTS = {
 }
 
 
+STEP_ICONS = {
+    "run_python": "code", "run_headless": "code", "run_command": "code", "make_part": "print", "sculpt": "print",
+    "view": "eye", "inspect_views": "eye", "compare_to_picture": "compare", "image_to_3d": "compare",
+    "export": "file", "print_export": "file", "import": "file", "document": "file", "get_tree": "eye",
+    "get_object": "measure", "get_changes": "eye", "selection": "eye", "api_help": "book", "design_notes": "edit",
+    "design_library": "book", "Skill": "book", "status": "check", "slice_check": "check", "flex_test": "check",
+    "Bash": "terminal", "Read": "file", "Edit": "edit", "Write": "edit", "WebSearch": "globe", "WebFetch": "globe",
+    "thinking": "thought"}
+
+
+def step_icon(name: str) -> str:
+    """The line icon in front of a step: what kind of work it was."""
+    return "check" if name.startswith("check_") else STEP_ICONS.get(name, "tool")
+
+
+def icon(name: str, color: str) -> str:
+    """An icon inside rich text; the chat view draws it (see icons.py)."""
+    return f"<img src='icon:{name}:{color}' width='15' height='15' style='vertical-align:middle'>"
+
+
+def with_icon(name: str, color: str, body: str) -> str:
+    """A line that starts with an icon; its other lines are indented with the first."""
+    return (f"<table cellspacing='0' cellpadding='0' width='100%'><tr><td width='23'>{icon(name, color)}</td>"
+            f"<td width='100%'>{body}</td></tr></table>")
+
+
+def without_icons(fragment: str) -> str:
+    return re.sub(r"<img src='icon:[^>]*>", "", fragment)
+
+
 def step_text(name: str) -> str:
     """What a finished step is called in the chat."""
     if name in STEP_TEXTS:
@@ -40,11 +71,11 @@ def theme(dark: bool = False) -> dict[str, str]:
         return {"page": "#1f1f1e", "text": "#ececea", "bubble": "#32322f", "card": "#282826", "line": "#42423e",
                 "hover": "#3a3a37", "muted": "#a5a49d", "link": "#7fb2f0", "ok": "#5cc98a", "error": "#ff8a80",
                 "error_bg": "#3a2523", "table_head": "#32322f", "table_line": "#42423e", "zebra": "#252523",
-                "accent": ACCENT}
+                "accent": ACCENT, "warn": "#e5b454"}
     return {"page": "#fcfbf8", "text": "#1f1e1c", "bubble": "#efede6", "card": "#ffffff", "line": "#dad7ce",
             "hover": "#e9e6dd", "muted": "#68665f", "link": "#2563b0", "ok": "#1e7a45", "error": "#b3261e",
             "error_bg": "#fdecea", "table_head": "#f1eee6", "table_line": "#dad7ce", "zebra": "#f8f6f1",
-            "accent": ACCENT}
+            "accent": ACCENT, "warn": "#9a6700"}
 
 
 TOKENS = {name: f"@{name}@" for name in theme()}      # stands for a colour in stored entries
@@ -64,19 +95,42 @@ def changes_line(summary: dict[str, Any], t: dict[str, str]) -> str:
         if names:
             shown = ", ".join(html.escape(str(n)) for n in names[:4]) + (" …" if len(names) > 4 else "")
             parts.append(f"<b>{len(names)}</b> {key} <font color='{t['muted']}'>{shown}</font>")
-    return f"<div>{' &nbsp;·&nbsp; '.join(parts)}</div>" if parts else ""
+    return with_icon("edit", t["muted"], " &nbsp;·&nbsp; ".join(parts)) if parts else ""
 
 
 def footer(parts: list[str], t: dict[str, str]) -> str:
     return f"<div><font color='{t['muted']}'><small>{' · '.join(parts)}</small></font></div>"
 
 
+_STATUS = {"\u2705": "✓", "\u2714": "✓", "\u2611": "✓", "\u274c": "✗", "\u2716": "✗", "\u274e": "✗",
+           "\u26a0": "▲", "\U0001f7e2": "✓", "\U0001f534": "✗", "\U0001f7e1": "▲", "\U0001f7e0": "▲"}
+_EMOJI = ("[\U0001F000-\U0001FAFF\u2600-\u2712\u2716\u2718-\u27BF\u231A-\u23FF\u2B00-\u2BFF]"
+          "[\uFE0F\u200D\U0001F000-\U0001FAFF\u2640\u2642]*")
+_LEAD = re.compile(r"^(\s*(?:#{1,6}\s+|[-*+]\s+|\d+[.)]\s+|>\s*)*(?:\*\*|__)?)(?:" + _EMOJI + r"\s*)+")
+
+
+def calm(md: str) -> str:
+    """Claude's text without emoji as decoration: status emoji become plain signs (the view colours them), others go
+    when they start a line, a heading, a list item or a table cell. Inside a sentence and in code nothing changes."""
+    out, fence = [], False
+    for line in md.split("\n"):
+        if line.lstrip().startswith(("```", "~~~")):
+            fence = not fence
+        elif not fence and not line.startswith("    "):
+            for emoji, sign in _STATUS.items():
+                line = line.replace(emoji + "\ufe0f", sign).replace(emoji, sign)
+            if line.lstrip().startswith("|"):
+                line = "|".join(_LEAD.sub(r"\1", c) if i else c for i, c in enumerate(line.split("|")))
+            else:
+                line = _LEAD.sub(r"\1", line)
+        out.append(line)
+    return "\n".join(out)
+
+
 def markdown_for_qt(md: str) -> str:
     """Qt's Markdown reader loses a table, and all text after it, when a cell holds HTML such as <br> (which
     Claude uses for line breaks in cells). Cells cannot hold several lines in Qt anyway: join them with " · ";
     outside tables a <br> becomes a Markdown line break."""
-    import re
-
     br = re.compile(r"\s*<br\s*/?>\s*", re.I)
     lines = []
     for line in md.split("\n"):
@@ -94,8 +148,6 @@ _PATH = None
 
 
 def _path_re() -> Any:
-    import re
-
     global _PATH
     if _PATH is None:
         _PATH = re.compile(r"(?:[A-Za-z]:[\\/]|/)[^\n\"'<>|*?]{0,400}?\.(?:" + "|".join(FILE_TYPES) + r")\b", re.I)
@@ -156,7 +208,7 @@ def fresh_files(candidates: list[str], since: float, skip: list[str]) -> list[st
 
 
 def files_table(paths: list[str], t: dict[str, str], browser: str) -> str:
-    """New files of this answer: the name opens the file, the second link shows it in its folder."""
+    """New files of this answer: the name opens the file, the link on the right shows it in its folder."""
     import os
 
     if not paths:
@@ -164,12 +216,15 @@ def files_table(paths: list[str], t: dict[str, str], browser: str) -> str:
     rows = []
     for p in paths[:8]:
         folder = os.path.basename(os.path.dirname(p)) or p
-        rows.append(f"<tr><td><a href='open:{html.escape(p, quote=True)}'>{html.escape(os.path.basename(p))}</a>"
-                    f"</td><td><a href='reveal:{html.escape(p, quote=True)}'>Show in {browser}</a> "
-                    f"<font color='{t['muted']}'>({html.escape(folder)})</font></td></tr>")
-    more = f"<tr><td colspan='2'><font color='{t['muted']}'>… {len(paths) - 8} more</font></td></tr>" \
+        rows.append(f"<tr><td width='23'>{icon('file', t['muted'])}</td>"
+                    f"<td><a href='open:{html.escape(p, quote=True)}'>{html.escape(os.path.basename(p))}</a> "
+                    f"<font color='{t['muted']}'><small>{html.escape(folder)}</small></font></td>"
+                    f"<td align='right'><a href='reveal:{html.escape(p, quote=True)}'><small>Show in {browser}</small>"
+                    "</a></td></tr>")
+    more = f"<tr><td></td><td colspan='2'><font color='{t['muted']}'>{len(paths) - 8} more</font></td></tr>" \
         if len(paths) > 8 else ""
-    return (f"<div><b>New files</b></div><table cellspacing='0' cellpadding='3'>{''.join(rows)}{more}</table>")
+    return (f"<div><b>New files</b></div><table cellspacing='0' cellpadding='3' width='100%'>{''.join(rows)}{more}"
+            "</table>")
 
 
 # ---------- before and after
@@ -230,5 +285,7 @@ def check_table(report: dict[str, Any], t: dict[str, str]) -> str:
                         f"{fix}</td></tr>")
     head = (f"<font color='{t['ok']}'>✓ Ready to print</font>" if report.get("ok") and prints
             else "Nothing to check" if not prints else f"<font color='{t['error']}'>Fix before printing</font>")
-    return (f"<div><b>Print check: {head}</b></div>"
+    good = bool(report.get("ok") and prints)
+    return (with_icon("check" if good or not prints else "warn", t["ok"] if good else t["muted"] if not prints
+                      else t["error"], f"<b>Print check: {head}</b>")
             + (f"<table cellspacing='0' cellpadding='4'>{''.join(rows)}</table>" if rows else ""))

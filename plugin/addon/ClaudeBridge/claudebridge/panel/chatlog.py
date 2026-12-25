@@ -47,31 +47,37 @@ def headline(group: dict[str, Any]) -> tuple[str, bool]:
 
 
 def details(group: dict[str, Any]) -> str:
-    """The unfolded group: one line per step, with what it was called with and how it ended."""
+    """The unfolded group: a row per step with its kind as an icon, what it was called with, and its time."""
     t = look.TOKENS
     out = []
     for r in group["rows"]:
-        if r["state"] == "thought":
-            text = html.escape(r["text"])
+        text, state = html.escape(r["text"]), r["state"]
+        if state == "thought":
             text = f"<a href='think:{r['idx']}'>{text}</a>" if r.get("idx") is not None else text
-            out.append(f"<div style='margin-bottom:3px'><font color='{t['muted']}'>{text}</font></div>")
+            out.append(_row(look.step_icon("thinking"), t["muted"], f"<font color='{t['muted']}'>{text}</font>", ""))
             continue
-        sign, color = {"ok": ("✓", t["ok"]), "bad": ("✗", t["error"])}.get(r["state"], ("·", t["muted"]))
-        took = f" <font color='{t['muted']}'><small>{r['s']:.1f} s</small></font>" if r.get("s") is not None else ""
-        name = html.escape(r["name"])
-        detail = f"<br><font color='{t['muted']}'><small><code>{name}</code> {html.escape(r.get('detail') or '')}" \
-                 "</small></font>"
-        error = f"<br><font color='{t['error']}'><small>{html.escape(r['error'])}</small></font>" \
-            if r.get("error") else ""
-        out.append(f"<div style='margin-bottom:3px'><font color='{color}'>{sign}</font> {html.escape(r['text'])}{took}"
-                   f"{detail}{error}</div>")
-    return "".join(out)
+        body = text + (f"<br><font color='{t['muted']}'><small><code>{html.escape(r['name'])}</code> "
+                       f"{html.escape(r.get('detail') or '')}</small></font>")
+        if r.get("error"):
+            body += f"<br><font color='{t['error']}'><small>{html.escape(r['error'])}</small></font>"
+        took = f"{r['s']:.1f} s" if r.get("s") is not None else ""
+        end = f"<font color='{t['error']}'>failed</font> {took}" if state == "bad" else took
+        out.append(_row(look.step_icon(r["name"]), t["error"] if state == "bad" else t["muted"], body, end))
+    return f"<table cellspacing='0' cellpadding='3' width='100%'>{''.join(out)}</table>"
+
+
+def _row(icon: str, color: str, body: str, end: str) -> str:
+    return (f"<tr><td width='23'>{look.icon(icon, color)}</td><td>{body}</td><td align='right'>"
+            f"<font color='{look.TOKENS['muted']}'><small>{end}</small></font></td></tr>")
 
 
 def sources_html(group: dict[str, Any]) -> str:
     """Web addresses of the group's steps: always visible, also when it is folded."""
-    return f"<font color='{look.TOKENS['muted']}'><small>{''.join(group['web'])}</small></font>" \
-        if group.get("web") else ""
+    if not group.get("web"):
+        return ""
+    muted = look.TOKENS["muted"]
+    rows = "".join(_row("globe", muted, f"<font color='{muted}'><small>{w}</small></font>", "") for w in group["web"])
+    return f"<table cellspacing='0' cellpadding='3' width='100%'>{rows}</table>"
 
 
 def todo_html(items: list[dict[str, Any]]) -> str:
@@ -108,7 +114,7 @@ def item_text(item: dict[str, Any]) -> str:
         names = [os.path.basename(p) for p in item.get("pictures") or []] + list(item.get("files") or [])
         return f"You: {item['text']}" + (f"\n[{', '.join(names)}]" if names else "")
     if kind == "claude":
-        return f"Claude: {item['md']}"
+        return f"Claude: {look.calm(item['md'])}"
     if kind == "steps":
         return "\n".join(x for x in (headline(item)[0], plain(sources_html(item)), plain(details(item))) if x)
     if kind == "note":
@@ -216,7 +222,7 @@ class ChatLog:
             return ""
         data = json.dumps(self.items, ensure_ascii=False).replace("<", "\\u003c").replace(">", "\\u003e") \
             .replace("--", "-\\u002d")
-        return f"{MARK}{data}-->\n" + look.paint("".join(map(item_html, self.items)), theme)
+        return f"{MARK}{data}-->\n" + look.without_icons(look.paint("".join(map(item_html, self.items)), theme))
 
 
 def loads(saved: str) -> ChatLog:

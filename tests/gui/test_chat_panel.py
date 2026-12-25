@@ -412,3 +412,34 @@ p._follow_theme()
 """)
     assert state[0][0] is False and state[1][0] is True and state[0][1] != state[1][1]
     assert state[0][2] > 200 and state[1][2] < 80
+
+
+def test_answers_are_set_like_a_document_and_leave_freecads_report_alone(panel):
+    """Warnings from drawing the chat open FreeCAD's notification bubble, and that can lock FreeCAD up."""
+    state = py(PANEL + """
+from PySide import QtGui, QtWidgets
+report = Gui.getMainWindow().findChild(QtWidgets.QTextEdit, "Report view")
+before = report.toPlainText() if report else ""
+p.view.clear()
+p.view.step_start("1", "run_python", "Ran FreeCAD code", "a = 1", ""); p.view.step_done("1", True, 1.0, "")
+p.view.web("<div>reads <a href='https://example.com'>example.com</a></div>")
+p.view.entries[0]._toggle()
+p.view.write("## \U0001F9E9 Parts\\n\\n| Part | Size | Status |\\n|---|---|---|\\n| Wall | 2 mm | \u2705 ok |\\n"
+             "| Rib | 4.5 mm | thin |"
+             "\\n\\n```\\na = 1\\n\\nb = 2\\n```\\n\\nEnd")
+p.view.end_writing()
+p.grab()
+text = p.view.entries[1].findChild(QtWidgets.QTextBrowser)
+doc = text.document()
+frames = doc.rootFrame().childFrames()
+table = next(f for f in frames if isinstance(f, QtGui.QTextTable))
+align = [int(table.cellAt(1, c).firstCursorPosition().blockFormat().alignment().value) & 2 for c in range(3)]
+_result = dict(plain=doc.toPlainText(), frames=len(frames), align=align,
+               new=(report.toPlainText() if report else "")[len(before):],
+               icon=text.loadResource(2, __import__("PySide").QtCore.QUrl("icon:check:#ff0000")).width())
+p.view.clear()
+""")
+    assert state["new"].strip() == "", state["new"][:400]
+    assert state["plain"].startswith("Parts") and "✓ ok" in state["plain"] and "End" in state["plain"]
+    assert state["frames"] == 2 and state["align"] == [0, 2, 0], "a table and one box of code; numbers on the right"
+    assert state["icon"] >= 15

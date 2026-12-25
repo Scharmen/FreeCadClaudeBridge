@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import html
 import os
+import re
 import time
 from collections.abc import Callable
 from typing import Any
@@ -20,6 +21,8 @@ PAGE = 60               # entries drawn when a chat is opened, and added by "Sho
 MOST = 180              # more widgets than this: a new message lets the oldest ones go
 COLUMN = 780            # the text gets no wider than this, also in a big window
 RADIUS = 10
+SIGNS = {"✓": "ok", "✗": "error", "▲": "warn"}       # signs in Claude's text and their colours
+_NUMBER = re.compile(r"^[~≈<>≤≥±+−-]?\s?\d[\d.,\s]*(?:\s?(?:[×x]\s?\d[\d.,]*\s?)*[^\s\d]{0,4})?$")
 
 
 def drag_picture(source: Any, path: str) -> None:
@@ -65,11 +68,20 @@ class Text(QtWidgets.QTextBrowser):
         self.setHtml(look.paint(fragment, self.view.theme))
         self.fit()
 
+    def loadResource(self, kind: int, url: QtCore.QUrl) -> Any:  # noqa: N802 (Qt API)
+        """The icons inside a text: icon:<name>:<colour>."""
+        if url.scheme() == "icon":
+            name, _, color = url.toString()[5:].partition(":")
+            if name in icons.STROKES and icons.available():
+                return icons.pixmap(name, color, 15, max(2.0, self.devicePixelRatioF()))
+            return QtGui.QPixmap(1, 1)
+        return super().loadResource(kind, url)
+
     def show_markdown(self, md: str) -> None:
         self.markdown = md
         doc = self.document()
         if hasattr(doc, "setMarkdown"):
-            doc.setMarkdown(look.markdown_for_qt(md))
+            doc.setMarkdown(look.markdown_for_qt(look.calm(md)))
             self._tidy()
         else:
             self.setPlainText(md)
@@ -100,6 +112,7 @@ class Text(QtWidgets.QTextBrowser):
         cur = QtGui.QTextCursor(doc)
         cur.beginEditBlock()
         tables: list[Any] = []
+        codes: list[list[int]] = []                     # first and last position of each piece of code
         block = doc.begin()
         while block.isValid():
             cur.setPosition(block.position())
@@ -109,18 +122,20 @@ class Text(QtWidgets.QTextBrowser):
             code = _is_code(block)
             fmt.setNonBreakableLines(False)             # long lines of code wrap instead of being cut off
             if table is None:
-                fmt.setLineHeight(100 if code else 125, 1)      # 1: proportional
+                fmt.setLineHeight(115 if code else 135, 1)      # 1: proportional
                 if block.textList() is not None:
                     fmt.setBottomMargin(1)
                 elif not code:
-                    fmt.setTopMargin(10 if level and block.position() else 0)
-                    fmt.setBottomMargin(4 if level else 8)
+                    fmt.setTopMargin(12 if level and block.position() else 0)
+                    fmt.setBottomMargin(5 if level else 9)
             elif all(x.firstPosition() != table.firstPosition() for x in tables):
                 tables.append(table)
-            if code:
-                fmt.setBackground(QtGui.QColor(t["bubble"]))
-                if not block.next().isValid() or not _is_code(block.next()):
-                    fmt.setBottomMargin(10)
+            if code and table is None:
+                fmt.setBottomMargin(0)
+                if codes and codes[-1][1] == block.position() - 1:
+                    codes[-1][1] = block.position() + block.length() - 1
+                else:
+                    codes.append([block.position(), block.position() + block.length() - 1])
             cur.setBlockFormat(fmt)
             if level:
                 cur.movePosition(QtGui.QTextCursor.EndOfBlock, QtGui.QTextCursor.KeepAnchor)
@@ -130,42 +145,99 @@ class Text(QtWidgets.QTextBrowser):
                 char.setFontWeight(QtGui.QFont.Bold)
                 cur.mergeCharFormat(char)
             it = block.begin()
-            links = []
+            pieces = []
             while not it.atEnd():
                 piece = it.fragment()
-                if piece.isValid() and piece.charFormat().isAnchor():
-                    links.append((piece.position(), piece.length()))
+                if piece.isValid():
+                    pieces.append((piece.position(), piece.text(), piece.charFormat()))
                 it += 1
-            for start, length in links:
-                cur.setPosition(start)
-                cur.setPosition(start + length, QtGui.QTextCursor.KeepAnchor)
+            for start, text, old in pieces:
                 char = QtGui.QTextCharFormat()
-                char.setForeground(QtGui.QColor(t["link"]))
+                if old.isAnchor():
+                    char.setForeground(QtGui.QColor(t["link"]))
+                elif old.fontFixedPitch() and not code:
+                    char.setBackground(QtGui.QColor(t["bubble"]))
+                    char.setFontPointSize(base * 0.94)
+                else:
+                    for k, sign in enumerate(text):       # status signs, coloured
+                        if sign in SIGNS:
+                            one = QtGui.QTextCharFormat()
+                            one.setForeground(QtGui.QColor(t[SIGNS[sign]]))
+                            one.setFontWeight(QtGui.QFont.Bold)
+                            cur.setPosition(start + k)
+                            cur.setPosition(start + k + 1, QtGui.QTextCursor.KeepAnchor)
+                            cur.mergeCharFormat(one)
+                    continue
+                cur.setPosition(start)
+                cur.setPosition(start + len(text), QtGui.QTextCursor.KeepAnchor)
                 cur.mergeCharFormat(char)
             block = block.next()
         for table in tables:
             self._tidy_table(table, t)
+        for first, last in reversed(codes):             # from the end, so that the positions before it stay right
+            box = QtGui.QTextFrameFormat()
+            box.setBackground(QtGui.QColor(t["bubble"]))
+            box.setPadding(9)
+            box.setTopMargin(2)
+            box.setBottomMargin(10)
+            cur.setPosition(first)
+            cur.setPosition(last, QtGui.QTextCursor.KeepAnchor)
+            made = cur.insertFrame(box)
+            for beside in (made.firstPosition() - 1, made.lastPosition() + 1):
+                near = doc.findBlock(beside)            # Qt needs an empty line around a box; keep it out of sight
+                if near.isValid() and near.length() == 1:
+                    thin = near.blockFormat()
+                    thin.setLineHeight(1, 2)            # 2: fixed height
+                    thin.setTopMargin(0)
+                    thin.setBottomMargin(0)
+                    cur.setPosition(near.position())
+                    cur.setBlockFormat(thin)
         cur.endEditBlock()
 
-    @staticmethod
-    def _tidy_table(table: Any, t: dict[str, str]) -> None:
+    def _tidy_table(self, table: Any, t: dict[str, str]) -> None:
+        """Full width, a fine line under every row, a quiet header, numbers aligned on the right."""
         fmt = table.format()
-        fmt.setBorder(1)
-        fmt.setBorderStyle(QtGui.QTextFrameFormat.BorderStyle_Solid)
-        fmt.setBorderBrush(QtGui.QBrush(QtGui.QColor(t["table_line"])))
+        fmt.setBorder(0)
         fmt.setCellSpacing(0)
-        fmt.setCellPadding(5)
+        fmt.setCellPadding(0)
         fmt.setTopMargin(4)
-        fmt.setBottomMargin(4)
-        if hasattr(fmt, "setBorderCollapse"):
-            fmt.setBorderCollapse(True)
+        fmt.setBottomMargin(6)
+        fmt.setWidth(QtGui.QTextLength(QtGui.QTextLength.PercentageLength, 100))
         table.setFormat(fmt)
-        for c in range(table.columns()):
-            cell = table.cellAt(0, c)
-            cf = cell.format()
-            cf.setBackground(QtGui.QColor(t["table_head"]))
-            cf.setFontWeight(QtGui.QFont.Bold)
-            cell.setFormat(cf)
+        rows, columns = table.rows(), table.columns()
+        for c in range(columns):
+            texts = [self._cell_text(table.cellAt(r, c)) for r in range(1, rows)]
+            filled = [x for x in texts if x and x not in ("–", "-", "—")]
+            numbers = c > 0 and bool(filled) and all(_NUMBER.match(x) for x in filled)
+            for r in range(rows):
+                cell = table.cellAt(r, c)
+                cf = cell.format().toTableCellFormat()
+                cf.setTopPadding(6)
+                cf.setBottomPadding(6)
+                cf.setLeftPadding(0 if c == 0 else 10)
+                cf.setRightPadding(0 if c == columns - 1 else 10)
+                cf.setBottomBorder(1)
+                cf.setBottomBorderStyle(QtGui.QTextFrameFormat.BorderStyle_Solid)
+                cf.setBottomBorderBrush(QtGui.QBrush(QtGui.QColor(t["muted"] if r == 0 else t["table_line"])))
+                cell.setFormat(cf)
+                cur = cell.firstCursorPosition()
+                cur.setPosition(cell.lastCursorPosition().position(), QtGui.QTextCursor.KeepAnchor)
+                if r == 0:
+                    head = QtGui.QTextCharFormat()
+                    head.setForeground(QtGui.QColor(t["muted"]))
+                    head.setFontWeight(QtGui.QFont.DemiBold)
+                    head.setFontPointSize(self.font().pointSizeF() * 0.92)
+                    cur.mergeCharFormat(head)
+                if numbers:
+                    block = cur.blockFormat()
+                    block.setAlignment(QtCore.Qt.AlignRight)
+                    cur.mergeBlockFormat(block)
+
+    @staticmethod
+    def _cell_text(cell: Any) -> str:
+        cur = cell.firstCursorPosition()
+        cur.setPosition(cell.lastCursorPosition().position(), QtGui.QTextCursor.KeepAnchor)
+        return cur.selectedText().strip()
 
     # ----- hover texts, dragging pictures out, copying
 
@@ -463,10 +535,11 @@ class NoteEntry(Entry):
         body = html.escape(self.item["text"]).replace("\n", "<br>")
         if self.item.get("error"):
             frame, lay = self._frame("problem", (12, 8, 12, 8))
-            lay.addWidget(self._text(body))
+            lay.addWidget(self._text(look.with_icon("warn", look.TOKENS["error"], body)))
             self.lay.addWidget(frame)
         else:
-            self.lay.addWidget(self._text(f"<font color='{look.TOKENS['muted']}'>{body}</font>"))
+            muted = look.TOKENS["muted"]
+            self.lay.addWidget(self._text(look.with_icon("info", muted, f"<font color='{muted}'>{body}</font>")))
 
 
 class HtmlEntry(Entry):

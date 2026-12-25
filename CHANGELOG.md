@@ -5,6 +5,9 @@
 - Every message is its own element: yours in a round bubble on the right, Claude's answer as plain text, questions and permission requests as cards that keep the answer you gave. Answers are formatted while they are written.
 - The steps between two answers are one line, such as "Read the model, ran FreeCAD code · 4 steps · 12 s". A click shows each step with its input, time and error. Web addresses and compared pictures stay visible without a click.
 - Model, effort and permissions moved into the text field, which grows with the text. One button sends, and stops Claude while it works. The title row has the conversation's name, the plan usage, a new conversation, 3D print, the model's files and the menu.
+- Each unfolded step starts with an icon for its kind (measuring, code, looking, checking, web, file) and has its time on the right; a failed step is red.
+- Tables use the full width with a fine line per row, a quiet header and numbers aligned on the right. Code stands in its own box, text has more room between the lines.
+- Emoji that Claude puts in front of headings, list items and table cells are left out; status emoji become a green tick, a yellow triangle or a red cross. Emoji inside a sentence and in code stay.
 - Line icons instead of emoji, and own colours for FreeCAD's light and dark themes; the chat follows when the theme changes.
 - Pictures have the width of the chat and shrink with it. Scrolling up while Claude writes no longer jumps back down; an arrow leads to the newest message.
 - Chats from older versions open as before, and an older version can still read chats saved by this one. Long chats open with their last 60 entries; "Show earlier messages" brings in more.
