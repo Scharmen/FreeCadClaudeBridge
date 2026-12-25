@@ -120,3 +120,11 @@ def test_turn_summary_unwraps_structured_output():
     inner = json.dumps({"changes": {"created": ["CylA"], "changed": [], "deleted": []}, "errors": []})
     wrapped = json.dumps({"result": inner})
     assert turn_summary([wrapped])["created"] == ["CylA"]
+
+
+def test_a_model_is_saved_after_every_step_unless_saving_takes_long():
+    from claudebridge.panel.stream import step_save_due
+
+    assert step_save_due(None, 5.0)
+    assert step_save_due((100.0, 0.05), 100.6), "a small model: every step"
+    assert not step_save_due((100.0, 3.0), 110.0) and step_save_due((100.0, 3.0), 131.0), "a big one: now and then"

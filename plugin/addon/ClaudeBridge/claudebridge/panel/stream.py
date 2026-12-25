@@ -263,6 +263,12 @@ def _summary(text: str, limit: int = 300) -> str:
     return text if len(text) <= limit else text[:limit] + "…"
 
 
+def step_save_due(last: tuple[float, float] | None, now: float) -> bool:
+    """Save the model after this step? last = when it was saved in this answer and how long that took. Saving uses
+    at most about a tenth of the time, so a small model is saved after every step."""
+    return last is None or now - last[0] >= 10 * last[1]
+
+
 def turn_summary(results: list[str]) -> dict[str, Any]:
     """Aggregate `changes` and `errors` from the JSON results of freecad tool calls in one turn."""
     created: list[str] = []

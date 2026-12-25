@@ -32,7 +32,7 @@ SCHEMA: dict[str, tuple[Any, Any, Any, str, str]] = {
     "safety.snapshot_minutes": (5, 0, 120, "min",
                                 "Copy a modified document before Claude changes it, at most this often (0 = off)"),
     "chat.stall_seconds": (120, 30, 3600, "s", "Warn when Claude shows no sign of life for this long"),
-    "chat.autosave": (1, 0, 1, "", "Save the model after each answer of Claude that changed it (1 = yes, 0 = no)"),
+    "chat.autosave": (1, 0, 1, "", "Save the model after each step of Claude that changed it (1 = yes, 0 = no)"),
     "chat.before_after": (1, 0, 1, "", "Show a before and an after picture when an answer changed the model "
                                        "(1 = yes, 0 = no)"),
     "chat.show_sources": (1, 0, 1, "", "Show the pictures Claude compares or looks at, and the web pages it reads, "

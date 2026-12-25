@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased – saved after every step
+
+- The chat saves the model after each step of Claude that changed it, not only when the answer is done. A model that takes long to save is saved less often, so that saving takes at most about a tenth of the time. FreeCAD's backup file (`.FCBak`) keeps the model as it was before the answer. `chat.autosave` = 0 switches saving off.
+- When Claude Code ends unexpectedly in the middle of an answer, the changes made so far are saved.
+- A model saved by Claude or the chat counts as saved in FreeCAD. FreeCAD used to keep it marked as changed and asked about unsaved work on quitting.
+- FreeCAD no longer crashes when a script builds a mesh from points given as plain numbers (`Mesh.Mesh((points, facets))`): they are turned into vectors, and the call works. numpy arrays work too.
+
 ## 1.26.0 – a new look for the chat
 
 - Every message is its own element: yours in a round bubble on the right, Claude's answer as plain text, questions and permission requests as cards that keep the answer you gave. Answers are formatted while they are written.

@@ -36,6 +36,7 @@ from .common import (
 )
 from .composer import PLACEHOLDER, ComposerMixin
 from .results import ResultsMixin
+from .saving import SavingMixin
 from .sidebar import SidebarMixin
 from .signin import SignInMixin
 from .stream import (
@@ -50,7 +51,8 @@ from .updater import UpdatesMixin
 from .widgets import _ActiveDocWatcher
 
 
-class ChatPanel(ComposerMixin, SidebarMixin, ApprovalsMixin, AttachmentsMixin, UpdatesMixin, SignInMixin, ResultsMixin,
+class ChatPanel(ComposerMixin, SidebarMixin, ApprovalsMixin, AttachmentsMixin, UpdatesMixin, SignInMixin, SavingMixin,
+                ResultsMixin,
                 QtWidgets.QDockWidget):
     def __init__(self, parent: Any = None) -> None:
         super().__init__("Claude", parent)
@@ -91,6 +93,7 @@ class ChatPanel(ComposerMixin, SidebarMixin, ApprovalsMixin, AttachmentsMixin, U
         self.tool_inputs: dict[str, dict[str, Any]] = {}
         self.shown_pictures: set[str] = set()     # each picture once per turn
         self.came_from: dict[str, str] = {}       # file name -> the web address it was loaded from, in this chat
+        self.saved_models = {}
         self.turn_inputs: list[str] = []          # tool inputs of this turn: a script may name the file it writes
         self.max_result_chars = 0
 
@@ -581,6 +584,7 @@ class ChatPanel(ComposerMixin, SidebarMixin, ApprovalsMixin, AttachmentsMixin, U
     def _begin_turn(self) -> None:
         self.turn_results, self.max_result_chars, self.turn_steps = [], 0, 0
         self.turn_inputs = []
+        self.saved_models = {}
         self.tool_inputs, self.shown_pictures = {}, set()
         self.turn_started = time.time()
         self.usage.start_turn()
@@ -812,6 +816,7 @@ class ChatPanel(ComposerMixin, SidebarMixin, ApprovalsMixin, AttachmentsMixin, U
             self.max_result_chars = max(self.max_result_chars, int(ev.get("size", 0)))
             if not ev.get("is_error") and ev.get("content"):
                 self.turn_results.append(ev["content"])
+                self._save_step(ev["content"])
             self.view.step_done(step, not ev.get("is_error"), dt, str(ev.get("summary", ""))[:200])
             self._source_result(name, ev)
         elif kind == "permission_request":
@@ -934,6 +939,9 @@ class ChatPanel(ComposerMixin, SidebarMixin, ApprovalsMixin, AttachmentsMixin, U
         self._close_text()
         debuglog.log("exited", code=code, activity=self.activity.phase)
         self.activity.stop()
+        if self.in_turn:                          # ended in the middle of an answer: keep what is there
+            self.last_summary = turn_summary(self.turn_results)
+            self._autosave()
         if self.session is not None and code != 0:
             self._note(f"Claude Code ended unexpectedly (code {code}); your next message resumes the "
                        "conversation.", error=True)
@@ -1090,35 +1098,6 @@ class ChatPanel(ComposerMixin, SidebarMixin, ApprovalsMixin, AttachmentsMixin, U
             self._note(f"{e.get('label') or e.get('name', '?')} is in an error state ({', '.join(e.get('state', []))})",
                        error=True)
         return bool(s["created"] or s["changed"] or s["deleted"])
-
-    def _autosave(self) -> None:
-        """Save the models Claude changed in this answer (setting chat.autosave). Work that only lived in the
-        open FreeCAD was lost when FreeCAD closed; the bridge's safety copies stay as well."""
-        from ..bridge import paths as bpaths
-        from ..bridge import settings as bsettings
-
-        try:
-            on = bool(bsettings.load(bpaths.bridge_dir())["chat.autosave"])
-        except Exception:
-            on = True
-        saved, unsaved = [], []
-        for name in (getattr(self, "last_summary", None) or {}).get("documents") or []:
-            if name not in App.listDocuments():
-                continue
-            doc = App.getDocument(name)
-            if not doc.FileName:
-                unsaved.append(doc.Label)
-            elif on:
-                try:
-                    doc.save()
-                    saved.append(os.path.basename(doc.FileName))
-                except Exception as exc:  # noqa: BLE001 (read-only file, full disk)
-                    self._note(f"Could not save {doc.Label}: {exc}", error=True)
-        if saved:
-            self._append(look.footer([f"Saved {', '.join(saved)}"], self._theme()))
-        if unsaved:
-            self._note(f"{', '.join(unsaved)} has no file yet, so it is lost when FreeCAD closes: ask Claude to "
-                       "save it, or use File → Save As.")
 
     def _render_new_files(self) -> None:
         """Files Claude wrote in this answer (exports, saves, script output), each with a link to open it and

@@ -45,6 +45,7 @@ class Executor(QtCore.QObject):
         self.namespace: dict[str, Any] = {}
         self.current_op = ""
         self._last_snapshot: dict[str, float] = {}
+        self.saved_in_steps: set[str] = set()     # saved by Claude since the last safety copy
         self.request.connect(self._run, QtCore.Qt.QueuedConnection)
         from . import ops
         from .console import ConsoleBuffer
@@ -103,12 +104,13 @@ class Executor(QtCore.QObject):
             if doc is None or not doc.Objects:
                 return
             gdoc = Gui.getDocument(doc.Name)
-            if not getattr(gdoc, "Modified", False):
+            if not getattr(gdoc, "Modified", False) and doc.Name not in self.saved_in_steps:
                 return
             minutes = settings.load(paths.bridge_dir())["safety.snapshot_minutes"]
             if crashguard.snapshot_due(self._last_snapshot.get(doc.Name), time.time(), minutes):
                 create_snapshot(doc)
                 self._last_snapshot[doc.Name] = time.time()
+                self.saved_in_steps.discard(doc.Name)
         except Exception:
             pass
 

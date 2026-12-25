@@ -245,11 +245,12 @@ def run_python(args: dict[str, Any], ex: Any) -> dict[str, Any]:
     watch = _watch_stuck(code)
     try:
         with redirect_stdout(out), redirect_stderr(err):
+            import Mesh as mesh_module
             import Part as part_module
 
             sys.settrace(_tracer(deadline, filename))
             try:
-                with guards.crash_guards(part_module):
+                with guards.crash_guards(part_module, mesh_module, App.Vector):
                     exec(compile(code, filename, "exec"), ns)
             finally:
                 sys.settrace(previous_trace)
@@ -354,6 +355,20 @@ def get_object(args: dict[str, Any], ex: Any) -> dict[str, Any]:
     return out
 
 
+def save_document(doc: Any, path: str | None = None, ex: Any = None) -> None:
+    """Save the model and tell FreeCAD so: App's save() alone writes the file, but leaves the document marked as
+    changed, and FreeCAD then asks on quitting about work that is long saved."""
+    if path:
+        doc.saveAs(path)
+    else:
+        doc.save()
+    gdoc = Gui.getDocument(doc.Name)
+    if gdoc is not None:
+        gdoc.Modified = False
+    if ex is not None:
+        ex.saved_in_steps.add(doc.Name)       # still due for a safety copy: the file holds only the newest state
+
+
 def document(args: dict[str, Any], ex: Any) -> dict[str, Any]:
     action = args.get("action")
     name, path = args.get("name"), args.get("path")
@@ -372,7 +387,7 @@ def document(args: dict[str, Any], ex: Any) -> dict[str, Any]:
     if action == "save":
         if not doc.FileName:
             raise OpError(protocol.INVALID_ARGS, "document was never saved; use save_as with a path")
-        doc.save()
+        save_document(doc, ex=ex)
         return {"document": doc.Name, "file": doc.FileName}
     if action == "save_as":
         if not path:
@@ -383,7 +398,7 @@ def document(args: dict[str, Any], ex: Any) -> dict[str, Any]:
         if not target.lower().endswith(".fcstd"):
             target += ".FCStd"
         os.makedirs(os.path.dirname(target), exist_ok=True)
-        doc.saveAs(target)
+        save_document(doc, target, ex)
         return {"document": doc.Name, "file": doc.FileName}
     if action == "close":
         gd = Gui.getDocument(doc.Name)

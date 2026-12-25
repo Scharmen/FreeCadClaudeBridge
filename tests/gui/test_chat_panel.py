@@ -443,3 +443,82 @@ p.view.clear()
     assert state["plain"].startswith("Parts") and "✓ ok" in state["plain"] and "End" in state["plain"]
     assert state["frames"] == 2 and state["align"] == [0, 2, 0], "a table and one box of code; numbers on the right"
     assert state["icon"] >= 15
+
+
+CHANGE = ("o = doc.getObject('Cube') or doc.addObject('Part::Box', 'Cube')\no.Length = {n}\ndoc.recompute()\n")
+STEP = ("import json\np._save_step(json.dumps(dict(document=doc.Name, changes=dict(changed=['Cube']))))\n"
+        "_result = Gui.getDocument(doc.Name).Modified")
+
+
+def test_the_model_is_saved_after_each_step_and_the_backup_is_from_before_the_answer(panel, tmp_path):
+    import zipfile
+
+    def length(path):
+        xml = zipfile.ZipFile(path).read("Document.xml").decode()
+        return float(re.search(r'name="Length".*?<Float value="([0-9.]+)"', xml, re.S).group(1))
+
+    file = tmp_path / "cube.FCStd"
+    try:
+        client.call("run_python", {"code": CHANGE.format(n=1) + f"doc.saveAs({str(file)!r})", "doc": DOC})
+        py(PANEL + "p.saved_models = {}")
+        for n in (2, 3, 4):
+            client.call("run_python", {"code": CHANGE.format(n=n), "doc": DOC})
+            time.sleep(1)                                   # a step takes longer than saving a cube
+            assert py(PANEL + STEP) is False
+            assert length(file) == n
+        backups = list(tmp_path.glob("cube*.FCBak"))
+        assert len(backups) == 1 and length(backups[0]) == 1, "the model from before the answer"
+        assert py("_result = App.ParamGet('User parameter:BaseApp/Preferences/Document')"
+                  ".GetBool('CreateBackupFiles', True)") is True
+        client.call("run_python", {"code": CHANGE.format(n=5), "doc": DOC})
+        py(PANEL + "p.saved_models = {doc.Name: (__import__('time').monotonic(), 30.0)}\n" + STEP)
+        assert length(file) == 4, "a model that takes long to save is not saved at every step"
+        text = py(PANEL + "p.last_summary = dict(documents=[doc.Name])\np._autosave()\n_result = p.transcript()")
+        assert length(file) == 5 and "Saved cube.FCStd" in text, "but always when the answer is done"
+    finally:
+        py(PANEL + "p.saved_models = {}\np.last_summary = None")
+
+
+def test_a_model_is_saved_when_claude_code_ends_in_the_middle_of_an_answer(panel, tmp_path):
+    file = tmp_path / "half.FCStd"
+    client.call("run_python", {"code": CHANGE.format(n=1) + f"doc.saveAs({str(file)!r})\no.Length = 7", "doc": DOC})
+    state = py(PANEL + """
+import json
+p.saved_models = {}
+p.turn_results = [json.dumps(dict(document=doc.Name, changes=dict(changed=["Cube"])))]
+before = Gui.getDocument(doc.Name).Modified
+p.in_turn = []
+p._on_exited(1)
+idle = Gui.getDocument(doc.Name).Modified
+p.in_turn = [("x", None)]
+p._on_exited(1)
+p.in_turn = []
+p.turn_results = []
+_result = [before, idle, Gui.getDocument(doc.Name).Modified]
+""")
+    assert state == [True, True, False], "only the work of an answer is saved, not what the user does between them"
+
+
+def test_mesh_points_as_plain_numbers_do_not_end_freecad(panel):
+    made = py("""
+import Mesh
+P = [(0, 0, 0), (1, 0, 0), (0, 1, 0), (0, 0, 1)]
+T = [(0, 2, 1), (0, 1, 3), (1, 2, 3), (2, 0, 3)]
+m = Mesh.Mesh((P, T))
+o = doc.addObject("Mesh::Feature", "Tetra")
+o.Mesh = m
+_result = [m.CountPoints, m.CountFacets, m.isSolid(), isinstance(m, Mesh.Mesh)]
+""")
+    assert made == [4, 4, True, True]
+
+
+def test_a_model_saved_by_claude_counts_as_saved_in_freecad(panel, tmp_path):
+    changed = "_result = Gui.getDocument(doc.Name).Modified"
+    client.call("run_python", {"code": CHANGE.format(n=1), "doc": DOC})
+    assert py(changed) is True
+    client.call("document", {"action": "save_as", "name": DOC, "path": str(tmp_path / "m.FCStd")})
+    assert py(changed) is False
+    client.call("run_python", {"code": CHANGE.format(n=2), "doc": DOC})
+    assert py(changed) is True
+    client.call("document", {"action": "save", "name": DOC})
+    assert py(changed) is False
