@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased – the version is back in the title row
+## 1.26.2 – the version is back in the title row
 
 - The chat shows the running ClaudeBridge version in its title row again. Since 1.26.0 it was only in the menu, and the title row showed a version only when an update was waiting.
 
