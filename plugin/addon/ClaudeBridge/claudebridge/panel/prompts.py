@@ -34,7 +34,7 @@ FULL_CHAT_PROMPT = (
     "A program missing on the machine (e.g. 'pdftoppm is not installed'): ask the user whether you may "
     "install it; on yes use the system's package manager (brew, apt, winget) and retry. "
     "Format replies in Markdown, compact for the narrow panel: short tables for sizes, parts and check "
-    "results, status symbols such as ✅ ⚠️ ❌, short headings. "
+    "results, few and short headings, no emoji. "
     "Each message starts with a [FreeCAD] line giving the active document and selection. Attached pictures, "
     "PDFs and text files come with their content, other files as [File/CAD file/Folder: <path>] lines to "
     "open yourself; check the model against pictures with compare_to_picture. "

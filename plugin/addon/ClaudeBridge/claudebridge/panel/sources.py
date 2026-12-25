@@ -147,12 +147,12 @@ def web_start(name: str, inp: dict[str, Any], t: dict[str, str]) -> str:
         what = str(inp.get("prompt") or "").strip().replace("\n", " ")
         what = what if len(what) <= 160 else what[:160] + "…"
         asks = f"<br><font color='{t['muted']}'><small>looks for: {html.escape(what)}</small></font>" if what else ""
-        return f"<div>🌐 reads {_link(inp['url'])}{asks}</div>"
+        return f"<div>reads {_link(inp['url'])}{asks}</div>"
     urls = _loaded(inp)
     if not urls:
         return ""
     more = f" and {len(urls) - MAX_LINKS} more" if len(urls) > MAX_LINKS else ""
-    return f"<div>🌐 web address: {', '.join(_link(u) for u in urls[:MAX_LINKS])}{more}</div>"
+    return f"<div>web address: {', '.join(_link(u) for u in urls[:MAX_LINKS])}{more}</div>"
 
 
 def search_hits(text: str) -> list[tuple[str, str]]:
@@ -178,7 +178,7 @@ def web_found(name: str, text: str, t: dict[str, str]) -> str:
             for title, url in hits[:MAX_HITS]]
     more = f"<br><font color='{t['muted']}'><small>{len(hits) - MAX_HITS} more</small></font>" \
         if len(hits) > MAX_HITS else ""
-    return f"<div>🌐 found:{''.join(rows)}{more}</div>"
+    return f"<div>found:{''.join(rows)}{more}</div>"
 
 
 # ----- the status line

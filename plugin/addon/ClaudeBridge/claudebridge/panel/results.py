@@ -105,7 +105,7 @@ class ResultsMixin:
         self.came_from.update(sources.downloads(str(inp.get("command") or "")))
         web = sources.web_start(name, inp, self._theme())
         if web and self._sources_on():
-            self._append(web)
+            self.view.web(web)
 
     def _source_result(self, name: str, ev: dict[str, Any]) -> None:
         inp = self.tool_inputs.pop(str(ev.get("id")), {})
@@ -113,7 +113,7 @@ class ResultsMixin:
             return
         web = sources.web_found(name, str(ev.get("content") or ""), self._theme())
         if web:
-            self._append(web)
+            self.view.web(web)
         images = ev.get("images") or []
         try:
             self._show_seen(name, inp, images)
@@ -125,17 +125,19 @@ class ResultsMixin:
             return
         folder = os.path.join(paths.bridge_dir(), "history", "img", "seen")
         labels = sources.captions(name, inp, len(images), self.came_from)
-        room = self.view.viewport().width() - 40
-        width = max(180, min(620, room)) if sources.is_comparison(name) else max(140, min(260, room))
+        width = 640 if sources.is_comparison(name) else 260
         for label, (kind, data) in list(zip(labels, images, strict=True))[:sources.MAX_PICTURES]:
             path = sources.save_picture(folder, kind, data)
             if path is None or path in self.shown_pictures:
                 continue
             self.shown_pictures.add(path)
-            self._append(look.pictures([(label, path)], width, self._theme()))
+            self._show_pictures_row([(label, path)], width)
         if len(images) > sources.MAX_PICTURES:
             self._note(f"{len(images) - sources.MAX_PICTURES} more pictures")
         sources.prune(folder)
+
+    def _show_pictures_row(self, pictures: list[tuple[str, str]], width: int, caption: str = "") -> None:
+        self.view.add("pictures", pictures=[list(p) for p in pictures], caption=caption, width=width)
 
     # ----- before and after
 
@@ -169,13 +171,11 @@ class ResultsMixin:
         view = _view(doc)
         if view is None or not _shows_something(doc):
             return
-        room = self.view.viewport().width() - 40
         if before and before["doc"] == name:
             after = _shoot(view, before["camera"])
             if _mark(before["path"], after):
                 self.last_pair = (before["path"], after)
-                self._append(look.pictures([("Before", before["path"]), ("After, changes outlined", after)],
-                                           max(140, min(380, room // 2)), self._theme()))
+                self._show_pictures_row([("Before", before["path"]), ("After, changes outlined", after)], 380)
                 return
             os.unlink(after)
             os.unlink(before["path"])
@@ -184,7 +184,7 @@ class ResultsMixin:
             caption = ""
         after = _shoot(view, None, fit=True)
         self.last_pair = ("", after)
-        self._append(look.pictures([("After", after)], max(180, min(460, room)), self._theme(), caption))
+        self._show_pictures_row([("After", after)], 460, caption)
 
     # ----- buttons that work without Claude
 
@@ -192,9 +192,9 @@ class ResultsMixin:
         doc = App.ActiveDocument
         if doc is None:
             return
-        self._append_buttons([("📦 Export 3MF", f"quick:3mf:{doc.Name}", "always"),
+        self._append_buttons([("Export 3MF", f"quick:3mf:{doc.Name}", "option"),
                               ("Only the selected part", f"quick:part:{doc.Name}", "option"),
-                              ("🔍 Check print", f"quick:check:{doc.Name}", "option")])
+                              ("Check print", f"quick:check:{doc.Name}", "option")])
 
     def _quick(self, what: str, name: str) -> None:
         from ..addon import _state

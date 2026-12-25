@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import hashlib
-import html
 import json
 import os
 import time
@@ -14,7 +13,6 @@ import FreeCADGui as Gui
 
 from ..bridge import paths
 from . import usage
-from .tips import button_tip
 
 PARAMS = "User parameter:BaseApp/Preferences/Mod/ClaudeBridge"
 
@@ -132,21 +130,6 @@ def context_line() -> str:
     where = f", file {doc.FileName}" if doc.FileName else ""
     files = projects.context(doc.FileName or "", doc.Label, ops.projects_root())
     return f"[FreeCAD] Active document: {doc.Label} ({doc.Name}){where}. Selection: {sel}. {files}."
-
-
-BUTTON_COLORS = {"allow": "#2e7d32", "always": "#1565c0", "deny": "#a12a2a", "option": "#455a64",
-                 "chosen": "#2e7d32"}
-
-
-def _buttons(items: list[tuple[str, str, str]], tip: dict[str, str] | None = None) -> str:
-    """Small clickable buttons inside the chat: (label, href, color key)."""
-    cells = []
-    for label, href, kind in items:
-        text = (tip or {}).get(href) or button_tip(label, href)
-        title = f" title='{html.escape(text, quote=True)}'" if text else ""
-        cells.append(f"<td bgcolor='{BUTTON_COLORS.get(kind, kind)}'><a href='{href}'{title} "
-                     f"style='color:#ffffff; text-decoration:none'><b>&nbsp;{html.escape(label)}&nbsp;</b></a></td>")
-    return "<table cellspacing='4' cellpadding='3'><tr>" + "".join(cells) + "</tr></table>"
 
 
 def _always_label(suggestions: list[dict[str, Any]], tool: str) -> str:

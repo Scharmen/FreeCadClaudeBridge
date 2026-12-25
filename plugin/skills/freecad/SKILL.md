@@ -100,7 +100,7 @@ A picture in the chat without a file path: look at it, take screenshots from the
 
 - Learned preferences come with the session context and with `status`; follow them unless the request says otherwise.
 - When `ask_for_feedback` is on: after you finish creating or substantially changing a model (not after questions or tiny edits), ask in one short line whether it matches what the user wanted. When they answer, call `record_feedback` with the rating, their words, a short request/result, and one **general** lesson worth keeping (about their taste, sizes, level of detail, units, printability, naming), not a fact about this one object. Then fix what they said was wrong.
-- In the FreeCAD chat panel the panel shows 👍/👎 itself; do not ask there, but record feedback when the panel passes it on.
+- In the FreeCAD chat panel the panel asks for a rating itself; do not ask there, but record feedback when the panel passes it on.
 
 ## References
 

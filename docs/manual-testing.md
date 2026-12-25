@@ -60,7 +60,7 @@ Create a new document (Ctrl+N), then type into the panel:
    ✅ The file exists and opens in FreeCAD.
 5. Send `Make 200 small cubes in a 20×10 grid, one run_python call per cube.` and press **Stop** after a few seconds.
    ✅ The turn ends within ~3 s, the panel is usable again, FreeCAD stays responsive, and the cubes created so far remain (each a separate undo step).
-6. Click 📷. ✅ A picture of the 3D view appears in the input.
+6. Click **+ → Picture of the 3D view**. ✅ A picture of the 3D view appears in the chat.
 7. Open a second document and ask something there, then switch back.
    ✅ Each document shows its own conversation.
 
@@ -74,13 +74,13 @@ In Claude Code (FreeCAD still open):
 
 ## 6. API key mode
 
-1. In the panel: **⚙ → Use API key**, paste the key.
+1. In the panel: **… → Use API key**, paste the key.
 2. Check where it went:
    - Windows: `cmdkey /list:freecad-bridge-anthropic-api-key` lists one entry.
    - Ubuntu: `secret-tool lookup service freecad-bridge-anthropic-api-key account $USER` prints the key. (Without `libsecret-tools` the fallback is `~/.local/state/freecad-bridge/api_key` with permissions 600; note which one you got.)
    - ✅ The key does **not** appear in FreeCAD's `user.cfg` (search the file for `sk-ant`).
 3. Ask `What is 2+2?` in the panel. ✅ It answers (billed to the API key).
-4. **⚙ → Use subscription**, ask again. ✅ It answers; the key entry from step 2 is gone.
+4. **… → Use subscription**, ask again. ✅ It answers; the key entry from step 2 is gone.
 
 ## 7. Restart and uninstall
 

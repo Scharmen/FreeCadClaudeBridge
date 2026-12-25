@@ -1,33 +1,23 @@
-"""The chat's look: bubbles, tool icons, change tables, notes, in light and dark themes."""
+"""The chat's look: change lines, notes, file links and pictures, in light and dark themes."""
 
 from claudebridge.panel import look
 
 
-def test_tools_get_their_own_symbols():
-    assert look.tool_icon("run_python") == "🐍"
-    assert look.tool_icon("check_all") == look.tool_icon("check_print") == "🔍"
-    assert look.tool_icon("export") == "📦"
-    assert look.tool_icon("something_new") == "🔧"
-
-
-def test_your_message_is_a_bubble_and_text_is_escaped():
-    html = look.user_bubble("<b>bold</b> & more", "", look.theme(dark=False))
-    assert "&lt;b&gt;bold&lt;/b&gt; &amp; more" in html and "bgcolor=" in html and "You" in html
-
-
-def test_changes_show_as_a_table_with_symbols():
+def test_changes_show_as_one_quiet_line():
     summary = {"created": ["Roof", "Wall", "Door", "Window", "Stairs"], "changed": ["Base"], "deleted": [],
                "errors": []}
-    html = look.changes_table(summary, look.theme(dark=True))
-    assert "<table" in html and "➕" in html and "✏️" in html and "🗑" not in html
-    assert "5" in html and "Stairs" not in html and "…" in html, "long lists are cut"
-    assert look.changes_table({"created": [], "changed": [], "deleted": [], "errors": []}, look.theme()) == ""
+    html = look.changes_line(summary, look.theme(dark=True))
+    assert "<b>5</b> created" in html and "<b>1</b> changed" in html and "deleted" not in html
+    assert "Stairs" not in html and "…" in html, "long lists are cut"
+    assert look.changes_line({"created": [], "changed": [], "deleted": [], "errors": []}, look.theme()) == ""
 
 
-def test_dark_and_light_themes_differ_and_notes_have_symbols():
-    assert look.theme(dark=True)["bubble"] != look.theme(dark=False)["bubble"]
-    assert look.note("Saved", "info", look.theme()).count("ℹ️") == 1
-    assert "⚠️" in look.note("Broken", "error", look.theme())
+def test_dark_and_light_themes_differ_and_stored_colours_follow_the_theme():
+    dark, light = look.theme(dark=True), look.theme(dark=False)
+    assert set(dark) == set(light) == set(look.TOKENS) and dark["bubble"] != light["bubble"]
+    html = look.footer(["Done in 2 s"], look.TOKENS)
+    assert dark["muted"] in look.paint(html, dark) and light["muted"] in look.paint(html, light)
+    assert "@" not in look.paint(html, dark)
 
 
 def test_line_breaks_inside_table_cells_do_not_break_the_table():
@@ -70,5 +60,5 @@ def test_only_files_made_in_this_turn_outside_temp_and_bridge_folders_count(tmp_
 def test_new_files_show_as_a_table_with_open_and_reveal_links():
     html = look.files_table(["/p/Board/exports/board.3mf", "/p/Board/Board.FCStd"], look.theme(), "Finder")
     assert "href='open:/p/Board/exports/board.3mf'" in html and "board.3mf" in html
-    assert "href='reveal:/p/Board/Board.FCStd'" in html and "Show in Finder" in html and "📂" in html
+    assert "href='reveal:/p/Board/Board.FCStd'" in html and "Show in Finder" in html
     assert look.files_table([], look.theme(), "Finder") == ""

@@ -14,17 +14,15 @@ import FreeCADGui as Gui
 from PySide import QtCore, QtGui, QtWidgets
 
 from ..bridge import paths
-from . import activity, conversations, debuglog, dropping, look, secrets, sources, tips, usage
+from . import activity, chatlog, conversations, debuglog, dropping, look, secrets, sources, tips, usage
 from .approvals import ApprovalsMixin
 from .attachments import AttachmentsMixin
+from .chat_view import ChatView
 from .claude_process import ClaudeSession
 from .common import (
-    BUTTON_COLORS,
     FALLBACK_MODELS,
     LOCAL_COMMANDS,
-    MODE_LABELS,
     OBJECT_NAME,
-    _buttons,
     _doc_key,
     _info_path,
     _load_history,
@@ -36,11 +34,11 @@ from .common import (
     _usage_path,
     context_line,
 )
+from .composer import PLACEHOLDER, ComposerMixin
 from .results import ResultsMixin
 from .sidebar import SidebarMixin
 from .signin import SignInMixin
 from .stream import (
-    PERMISSION_MODES,
     check_init,
     parse_slash,
     session_lost,
@@ -49,10 +47,10 @@ from .stream import (
     turn_summary,
 )
 from .updater import UpdatesMixin
-from .widgets import _ActiveDocWatcher, _ChatView, _Input
+from .widgets import _ActiveDocWatcher
 
 
-class ChatPanel(SidebarMixin, ApprovalsMixin, AttachmentsMixin, UpdatesMixin, SignInMixin, ResultsMixin,
+class ChatPanel(ComposerMixin, SidebarMixin, ApprovalsMixin, AttachmentsMixin, UpdatesMixin, SignInMixin, ResultsMixin,
                 QtWidgets.QDockWidget):
     def __init__(self, parent: Any = None) -> None:
         super().__init__("Claude", parent)
@@ -64,8 +62,6 @@ class ChatPanel(SidebarMixin, ApprovalsMixin, AttachmentsMixin, UpdatesMixin, Si
         self.attachments: list[dict[str, Any]] = []      # files for the next message
         self.thoughts: list[str] = []
         self.think_open = False
-        self.md_start = 0
-        self.md_buf = ""
         self.stopping = False
         self.restart_after_turn = False
         self.outbox: list[tuple[str, Any]] = []    # sent, but the session has not started on it yet
@@ -88,7 +84,6 @@ class ChatPanel(SidebarMixin, ApprovalsMixin, AttachmentsMixin, UpdatesMixin, Si
         self.store = conversations.Store(paths.bridge_dir())
         self.pending: dict[str, str] = {}  # title and folder of a conversation until Claude names its session
         self.tool_rows: dict[str, tuple[str, float, Any]] = {}   # name, start, cursor at the end of its line
-        self.text_open = False
         self.turn_started = 0.0
         self.current_key = _doc_key()
         self.last_text = ""
@@ -99,10 +94,20 @@ class ChatPanel(SidebarMixin, ApprovalsMixin, AttachmentsMixin, UpdatesMixin, Si
         self.turn_inputs: list[str] = []          # tool inputs of this turn: a script may name the file it writes
         self.max_result_chars = 0
 
-        body = QtWidgets.QWidget()
+        self.icon_buttons: list[tuple[Any, str]] = []
+        self.is_busy = False
+        self.dark: bool | None = None
+        self.colors = look.theme()
+        self.probe = QtWidgets.QTextBrowser(self)         # shows which colours FreeCAD's theme gives a text field
+        self.probe.hide()
+        body = self.body = QtWidgets.QWidget()
+        body.setObjectName("chatBody")
+        body.setAttribute(QtCore.Qt.WA_StyledBackground, True)
         outer = QtWidgets.QHBoxLayout(body)
         outer.setContentsMargins(0, 0, 0, 0)
         self.splitter = QtWidgets.QSplitter(QtCore.Qt.Horizontal)
+        self.splitter.setObjectName("chatSplit")
+        self.splitter.setHandleWidth(1)
         self.splitter.setChildrenCollapsible(False)
         outer.addWidget(self.splitter)
         self.sidebar = self._build_sidebar()
@@ -113,88 +118,22 @@ class ChatPanel(SidebarMixin, ApprovalsMixin, AttachmentsMixin, UpdatesMixin, Si
         self.splitter.setStretchFactor(1, 1)
         self.splitter.splitterMoved.connect(self._remember_sidebar_width)
         lay = QtWidgets.QVBoxLayout(chat)
-        lay.setContentsMargins(6, 6, 6, 6)
+        lay.setContentsMargins(0, 0, 0, 0)
+        lay.setSpacing(0)
+        lay.addLayout(self._build_header())
 
-        head = QtWidgets.QHBoxLayout()
-        self.side_btn = QtWidgets.QToolButton()
-        self.side_btn.setText("☰")
-        self.side_btn.setCheckable(True)
-        self.side_btn.setToolTip("Show or hide the conversation list")
-        self.side_btn.toggled.connect(self._toggle_sidebar)
-        head.addWidget(self.side_btn)
-        self.mode_label = QtWidgets.QLabel()
-        head.addWidget(self.mode_label, 1)
-        self.menu_btn = QtWidgets.QToolButton()
-        self.menu_btn.setText("⚙")
-        self.menu_btn.setToolTip("Menu: subscription or API key, conversations, settings, debug report")
-        self.menu_btn.setPopupMode(QtWidgets.QToolButton.InstantPopup)
-        self.menu_btn.setMenu(self._build_menu())
-        self.camera_btn = QtWidgets.QToolButton()
-        self.camera_btn.setText("📷")
-        self.camera_btn.setToolTip("Insert a picture of the 3D view into the conversation")
-        self.camera_btn.clicked.connect(self.insert_view_image)
-        head.addWidget(self.camera_btn)
-        self.image_btn = QtWidgets.QToolButton()
-        self.image_btn.setText("📎")
-        self.image_btn.setToolTip("Attach files: pictures, PDFs and text files are sent with their content, CAD "
-                                  "files can be imported. Dropping or pasting files works too.")
-        self.image_btn.clicked.connect(self.attach_files)
-        head.addWidget(self.image_btn)
-        self.files_btn = QtWidgets.QToolButton()
-        self.files_btn.setText("📁")
-        self.files_btn.setToolTip("Files of this model: exports, print files, pictures; newest first")
-        self.files_btn.clicked.connect(self.show_files)
-        head.addWidget(self.files_btn)
-        from .. import __version__
-        self.version_label = QtWidgets.QLabel(f"v{__version__}")
-        self.version_label.setStyleSheet("color: gray")
-        self.version_label.linkActivated.connect(lambda _url: self.update_addon())
-        from ..addon import installed_when
-        self.version_label.setToolTip(f"ClaudeBridge addon version {__version__}{installed_when()}. After an "
-                                      "update, restart FreeCAD to load the new version.")
-        head.addWidget(self.version_label)
-        head.addWidget(self.menu_btn)
-        lay.addLayout(head)
-
-        ctl = QtWidgets.QHBoxLayout()
-        self.model_box = QtWidgets.QComboBox()
-        self.model_box.setToolTip("Model (like /model in Claude Code)")
-        self.effort_box = QtWidgets.QComboBox()
-        self.effort_box.setToolTip("Effort: how long Claude thinks (like /effort)")
-        self.pmode_box = QtWidgets.QComboBox()
-        self.pmode_box.setToolTip("Permission mode: when Claude asks before acting (like Shift+Tab in Claude Code)")
-        for m in PERMISSION_MODES:
-            self.pmode_box.addItem(MODE_LABELS.get(m, m), m)
-            self.pmode_box.setItemData(self.pmode_box.count() - 1, tips.MODE_TIPS.get(m, ""), QtCore.Qt.ToolTipRole)
-        for box in (self.model_box, self.effort_box, self.pmode_box):
-            box.setSizeAdjustPolicy(QtWidgets.QComboBox.AdjustToMinimumContentsLengthWithIcon)
-        ctl.addWidget(self.model_box, 1)            # two rows, so "Effort: auto → medium" stays readable
-        ctl.addWidget(self.effort_box, 1)
-        ctl2 = QtWidgets.QHBoxLayout()
-        ctl2.addWidget(self.pmode_box, 1)
-        self.effort_box.currentIndexChanged.connect(self._effort_box_tip)
-        self.auto_btn = QtWidgets.QToolButton()
-        self.auto_btn.setText("⚡ Auto")
-        self.auto_btn.setCheckable(True)
-        self.auto_btn.setToolTip("Auto: allow every action Claude asks for, answer its questions with the "
-                                 "recommended option and accept its plans, without asking you. Deny rules in your "
-                                 "Claude Code settings still apply.")
-        self.auto_btn.setStyleSheet("QToolButton:checked { background-color: #c77700; color: white; "
-                                    "border-radius: 4px; font-weight: bold; }")
-        ctl2.addWidget(self.auto_btn)
-        lay.addLayout(ctl)
-        lay.addLayout(ctl2)
-
-        self.view = _ChatView()
-        self.view.setOpenLinks(False)
+        self.view = ChatView()
         self.view.anchorClicked.connect(self._on_link)
         self.view.dropped.connect(self.handle_drop)
         lay.addWidget(self.view, 1)
 
+        below = QtWidgets.QVBoxLayout()
+        below.setContentsMargins(10, 4, 10, 10)
+        below.setSpacing(6)
         self.approve_bar = QtWidgets.QFrame()
-        self.approve_bar.setFrameShape(QtWidgets.QFrame.StyledPanel)
+        self.approve_bar.setObjectName("card")
         bar = QtWidgets.QHBoxLayout(self.approve_bar)
-        bar.setContentsMargins(6, 4, 6, 4)
+        bar.setContentsMargins(12, 6, 8, 6)
         self.approve_label = QtWidgets.QLabel()
         self.approve_label.setMinimumWidth(60)
         bar.addWidget(self.approve_label, 1)
@@ -203,49 +142,20 @@ class ChatPanel(SidebarMixin, ApprovalsMixin, AttachmentsMixin, UpdatesMixin, Si
         self.approve_btns: dict[str, QtWidgets.QPushButton] = {}
         for key, label in (("allow", "Allow once"), ("always", "Always"), ("deny", "Deny")):
             btn = QtWidgets.QPushButton(label)
-            btn.setStyleSheet(f"QPushButton {{ background-color: {BUTTON_COLORS[key]}; color: white; "
-                              "border-radius: 4px; padding: 3px 8px; font-weight: bold; }")
+            btn.setObjectName("main" if key == "allow" else "pill")
             btn.clicked.connect(lambda _=False, k=key: self._bar_answer(k))
             bar.addWidget(btn)
             self.approve_btns[key] = btn
         self.approve_bar.setVisible(False)
-        lay.addWidget(self.approve_bar)
+        below.addWidget(self.approve_bar)
 
-        self.attach_row = QtWidgets.QWidget()
-        self.attach_lay = QtWidgets.QHBoxLayout(self.attach_row)
-        self.attach_lay.setContentsMargins(0, 0, 0, 0)
-        self.attach_lay.addStretch(1)
-        self.attach_row.setVisible(False)
-        lay.addWidget(self.attach_row)
-
-        self.input = _Input()
-        self.input.setPlaceholderText("Ask Claude… (Enter sends, Shift+Enter new line, / for commands; drop files, "
-                                      "pictures or objects from the model tree here)")
-        self.input.setMaximumHeight(90)
-        self.input.submitted.connect(self.send)
-        self.input.dropped.connect(self.handle_drop)
-        self.input.escaped.connect(self.skip_feedback)
-        lay.addWidget(self.input)
-
-        row = QtWidgets.QHBoxLayout()
         self.status = QtWidgets.QLabel("")
-        self.status.setStyleSheet("color: gray")
-        row.addWidget(self.status, 1)
-        self.print_btn = QtWidgets.QPushButton("3D print…")
-        self.print_btn.setToolTip("Export the model for a 3D printer")
-        self.print_btn.clicked.connect(self._print_export)
-        row.addWidget(self.print_btn)
-        self.stop_btn = QtWidgets.QPushButton("Stop")
-        self.stop_btn.setToolTip("Stop Claude now; a FreeCAD operation already running finishes on its own")
-        self.stop_btn.clicked.connect(self.stop)
-        self.stop_btn.setEnabled(False)
-        row.addWidget(self.stop_btn)
-        self.send_btn = QtWidgets.QPushButton("Send")
-        self.send_btn.setToolTip("Send your message (Enter). While Claude works it is queued and read after the "
-                                 "current step.")
-        self.send_btn.clicked.connect(self.send)
-        row.addWidget(self.send_btn)
-        lay.addLayout(row)
+        self.status.setObjectName("muted")
+        self.status.setSizePolicy(QtWidgets.QSizePolicy.Ignored, QtWidgets.QSizePolicy.Fixed)
+        self.status.setContentsMargins(6, 0, 6, 0)
+        below.addWidget(self.status)
+        below.addWidget(self._build_composer())
+        lay.addLayout(below)
 
         self.setWidget(body)
         title_tips = (("qt_dockwidget_floatbutton", "Undock the chat panel into its own window, or dock it back"),
@@ -255,17 +165,14 @@ class ChatPanel(SidebarMixin, ApprovalsMixin, AttachmentsMixin, UpdatesMixin, Si
             if btn is not None:
                 btn.setToolTip(tip)
         self._apply_info(self.info)
-        self.model_box.currentIndexChanged.connect(self._on_model_changed)
-        self.effort_box.currentIndexChanged.connect(self._on_effort_changed)
-        self.pmode_box.currentIndexChanged.connect(self._on_pmode_changed)
-        self.auto_btn.setChecked(_params().GetBool("AutoApprove", False))
-        self.auto_btn.toggled.connect(self._on_auto_toggled)
+        self._load_choices()
         self._update_mode_label()
         visible = _params().GetBool("SidebarVisible", True)
         self.side_btn.setChecked(visible)
         self.sidebar.setVisible(visible)
         width = _params().GetInt("SidebarWidth", 180)
         self.splitter.setSizes([width, max(260, self.width() - width)])
+        self._follow_theme()
         self._render_active()
         self._doc_watcher = _ActiveDocWatcher(self)
         App.addDocumentObserver(self._doc_watcher)
@@ -331,12 +238,8 @@ class ChatPanel(SidebarMixin, ApprovalsMixin, AttachmentsMixin, UpdatesMixin, Si
         token_type = (self.info.get("account") or {}).get("subscriptionType")
         plan = usage.plan_name(usage.read_profile(), token_type)      # the profile follows an upgrade at once
         text = (plan or "Claude subscription") if mode == "subscription" else "API key (pay as you go)"
-        label = f"<b>{html.escape(text)}</b>"
         limits = self.usage.limits_text() if mode == "subscription" else ""
-        if limits:
-            color = {"critical": "#c00", "warn": "#c77700"}.get(self.usage.level(), "gray")
-            label += f" <span style='color:{color}'>· {html.escape(limits)}</span>"
-        self.mode_label.setText(label)
+        self._show_plan(text, limits, self.usage.level() if limits else "")
         self.mode_label.setToolTip(self.usage.limits_tooltip() if limits else "Plan usage shows here after "
                                    "Claude's first answer (Claude Code reports it with every answer).")
 
@@ -373,9 +276,8 @@ class ChatPanel(SidebarMixin, ApprovalsMixin, AttachmentsMixin, UpdatesMixin, Si
         n = self.feedback_turn
         self.feedback_ctx = {"turn": n, "request": self.last_text, "result": self.last_result,
                              "doc": self.current_key}
-        self._append(f"<div style='color:#666'>Did this match what you wanted? "
-                     f"<a href='feedback:good:{n}'>👍 Yes</a> · <a href='feedback:partly:{n}'>〜 Partly</a> · "
-                     f"<a href='feedback:bad:{n}'>👎 No</a></div>")
+        self._append_buttons([("Yes", f"feedback:good:{n}", "option"), ("Partly", f"feedback:partly:{n}", "option"),
+                              ("No", f"feedback:bad:{n}", "option")], text="Did this match what you wanted?")
 
     def _on_feedback(self, rating: str, turn: int) -> None:
         from ..bridge import learning
@@ -507,12 +409,12 @@ class ChatPanel(SidebarMixin, ApprovalsMixin, AttachmentsMixin, UpdatesMixin, Si
         if not slash and echo and self._sub_starts_now():
             # a new sub chat forks its main chat, whole history included: compact it first, then send this
             self.input.clear()
-            self._append(look.user_bubble(text, self._attachments_html(), self._theme()))
+            self._show_message(text)
             self._after_compact = (text, self.attachments)
             self.attachments = []
             self._render_attachments()
             self.compacting = True
-            self._note("🗜 Preparing the sub chat: taking over the main chat's decisions in short form (about a "
+            self._note("Preparing the sub chat: taking over the main chat's decisions in short form (about a "
                        "minute), then your message is sent.")
             self.send(tips.compact_command(self._current_part()), echo=False)
             return
@@ -529,7 +431,7 @@ class ChatPanel(SidebarMixin, ApprovalsMixin, AttachmentsMixin, UpdatesMixin, Si
         pictures = [a["path"] for a in self.attachments if a["kind"] == "image"]
         if echo:
             self.input.clear()
-            self._append(look.user_bubble(text, self._attachments_html(), self._theme()))
+            self._show_message(text)
         self.attachments = []
         self._render_attachments()
         self.last_text = text
@@ -575,9 +477,7 @@ class ChatPanel(SidebarMixin, ApprovalsMixin, AttachmentsMixin, UpdatesMixin, Si
 
     @staticmethod
     def _recap_of(sid: str) -> str:
-        kept = QtGui.QTextDocument()
-        kept.setHtml(_load_history(f"session:{sid}"))
-        return conversations.recap(kept.toPlainText())
+        return conversations.recap(chatlog.loads(_load_history(f"session:{sid}")).to_text())
 
     def _recover_lost_session(self, sid: str) -> None:
         """Claude Code no longer has this chat's session: go on in a new one that gets the chat's text from
@@ -606,8 +506,7 @@ class ChatPanel(SidebarMixin, ApprovalsMixin, AttachmentsMixin, UpdatesMixin, Si
         self._busy(True)
 
     def _reset_placeholder(self) -> None:
-        self.input.setPlaceholderText("Ask Claude… (Enter sends, Shift+Enter new line, / for commands; drop files, "
-                                      "pictures or objects from the model tree here)")
+        self.input.setPlaceholderText(PLACEHOLDER)
 
     def skip_feedback(self) -> None:
         fb = getattr(self, "feedback_pending", None)
@@ -627,11 +526,11 @@ class ChatPanel(SidebarMixin, ApprovalsMixin, AttachmentsMixin, UpdatesMixin, Si
         elif name == "sub":
             self.new_sub_chat(arg)
         elif name == "model":
-            self._select(self.model_box, arg) if arg else self.model_box.showPopup()
+            self._select(self.model_box, arg) if arg else self._pop_menu(self.model_chip)
         elif name == "effort":
-            self._select(self.effort_box, arg) if arg else self.effort_box.showPopup()
+            self._select(self.effort_box, arg) if arg else self._pop_menu(self.model_chip)
         elif name in ("mode", "permissions"):
-            self._select(self.pmode_box, arg) if arg else self.pmode_box.showPopup()
+            self._select(self.pmode_box, arg) if arg else self._pop_menu(self.mode_chip)
         elif name == "desktop":
             self.open_in_desktop()
         elif name == "usage":
@@ -639,7 +538,7 @@ class ChatPanel(SidebarMixin, ApprovalsMixin, AttachmentsMixin, UpdatesMixin, Si
         elif name == "help":
             names = [f"/{n} — {d}" for n, d in LOCAL_COMMANDS]
             names += [f"/{c.get('name')} — {c.get('description', '')}" for c in self.info.get("commands") or []]
-            self._append("<div style='color:#666'>" + "<br>".join(html.escape(n) for n in names) + "</div>")
+            self._note("\n".join(names))
         else:
             return False
         return True
@@ -658,7 +557,7 @@ class ChatPanel(SidebarMixin, ApprovalsMixin, AttachmentsMixin, UpdatesMixin, Si
         lines.append(f"Last answer: {self.usage.turn_text() or 'no answer yet'}")
         limits = self.usage.limits_tooltip()
         lines.append(limits if limits else "Plan limits: not reported yet; Claude Code sends them with every answer.")
-        self._append("<div style='color:#666'>" + "<br>".join(html.escape(x) for x in lines) + "</div>")
+        self._note("\n".join(lines))
 
     def _select(self, box: QtWidgets.QComboBox, value: str) -> None:
         for i in range(box.count()):
@@ -692,7 +591,10 @@ class ChatPanel(SidebarMixin, ApprovalsMixin, AttachmentsMixin, UpdatesMixin, Si
         self.activity.start(time.time())
 
     def _busy(self, busy: bool) -> None:
-        self.stop_btn.setEnabled(busy)
+        self.is_busy = busy
+        self._update_send()
+        if not busy:
+            self.view.end_steps()
         self.status.setText("Claude is working…" if busy else "")
 
     # ----- session info: commands, models, account
@@ -709,7 +611,7 @@ class ChatPanel(SidebarMixin, ApprovalsMixin, AttachmentsMixin, UpdatesMixin, Si
         self._apply_info(info)
         self._update_mode_label()
         if fresh:
-            self._note(f"🆕 New in the model list: {', '.join(fresh)}. Pick it above the chat.")
+            self._note(f"New in the model list: {', '.join(fresh)}. Pick it below the text field.")
 
     def _refresh_models(self) -> None:
         """At start and every few hours: ask Claude Code for its model list (no conversation, no tokens), so a
@@ -742,6 +644,7 @@ class ChatPanel(SidebarMixin, ApprovalsMixin, AttachmentsMixin, UpdatesMixin, Si
         self._select_quiet(self.pmode_box, _params().GetString("PermissionMode", "default"))
         for box in (self.model_box, self.effort_box, self.pmode_box):
             box.blockSignals(False)
+        self._update_chips()
 
     def _fill_effort(self) -> None:
         current = _params().GetString("Effort", "")
@@ -760,12 +663,7 @@ class ChatPanel(SidebarMixin, ApprovalsMixin, AttachmentsMixin, UpdatesMixin, Si
             self.effort_box.setItemData(self.effort_box.count() - 1, tips.EFFORT_TIPS.get(lv, ""),
                                         QtCore.Qt.ToolTipRole)
         self._select_quiet(self.effort_box, current)
-        self._effort_box_tip()
-
-    def _effort_box_tip(self, *_: Any) -> None:
-        """The box's hover text says what the shown setting does."""
-        tip = self.effort_box.itemData(self.effort_box.currentIndex(), QtCore.Qt.ToolTipRole) or ""
-        self.effort_box.setToolTip("Effort: how long Claude thinks (like /effort)" + (f"\n\n{tip}" if tip else ""))
+        self._update_chips()
 
     @staticmethod
     def _auto_effort() -> dict[str, str]:
@@ -840,7 +738,7 @@ class ChatPanel(SidebarMixin, ApprovalsMixin, AttachmentsMixin, UpdatesMixin, Si
                 self._error_noted = True
                 self._note(f"The chat panel hit an internal error ({e!r}); it keeps going, but please create a "
                            "debug report.", error=True)
-                self._append(_buttons([("Create debug report", "report:", "option")]))
+                self._append_buttons([("Create debug report", "report:", "option")])
 
     def _handle_event(self, ev: dict[str, Any]) -> None:
         kind = ev.get("kind")
@@ -885,14 +783,7 @@ class ChatPanel(SidebarMixin, ApprovalsMixin, AttachmentsMixin, UpdatesMixin, Si
             for problem in check_init(ev, self.mode()):
                 self._note(problem, error=True)
         elif kind in ("text_delta", "text"):
-            if not self.text_open:
-                self._append(look.claude_header(self._theme()))
-                cur = self.view.textCursor()
-                cur.movePosition(QtGui.QTextCursor.End)
-                cur.insertBlock(QtGui.QTextBlockFormat(), QtGui.QTextCharFormat())   # the answer below its header
-                self.md_start, self.md_buf, self.text_open = cur.position(), "", True
-            self.md_buf += ev.get("text", "")
-            self._insert_text(ev.get("text", ""))
+            self.view.write(ev.get("text", ""))
         elif kind in ("thinking_start", "thinking_delta"):
             if not self.think_open:
                 self.thoughts.append("")
@@ -901,40 +792,34 @@ class ChatPanel(SidebarMixin, ApprovalsMixin, AttachmentsMixin, UpdatesMixin, Si
         elif kind == "tool_use":
             name = short_tool_name(ev.get("name", "?"))
             self.turn_steps += 1
-            line_end = None
-            self.status.setText(f"◐ {sources.doing(name, ev.get('input') or {}) or f'Running {name}'}…")
-            self.status.repaint()          # visible before FreeCAD's GUI thread may block on the call
+            doing = sources.doing(name, ev.get("input") or {})
+            self.status.setText(f"{doing or look.step_text(name)}…")
+            step = str(ev.get("id") or name)
+            self.tool_rows[step] = (name, time.time())
             if name not in ("TodoWrite", "ToolSearch"):      # ToolSearch only loads tool definitions
-                self._append(look.tool_line(name, _tool_summary(ev.get("input") or {}), self._theme()))
-                line_end = self.view.textCursor()
-                line_end.movePosition(QtGui.QTextCursor.End)      # the result's ✓ goes on this line
-                line_end.setKeepPositionOnInsert(True)            # also when more is appended meanwhile
-            self.tool_rows[ev.get("id") or name] = (name, time.time(), line_end)
+                self.view.step_start(step, name, look.step_text(name), _tool_summary(ev.get("input") or {}), doing)
+            self.status.repaint()          # visible before FreeCAD's GUI thread may block on the call
             self._source_start(str(ev.get("id")), name, ev.get("input") or {})
             self.turn_inputs.append(json.dumps(ev.get("input") or {}))
         elif kind == "todos":
-            self._render_todos(ev.get("items") or [])
+            self.view.todos(ev.get("items") or [])
         elif kind == "tool_result":
-            name, t0, line_end = self.tool_rows.pop(ev.get("id"), ("tool", time.time(), None))
+            step = str(ev.get("id"))
+            name, t0 = self.tool_rows.pop(step, ("tool", time.time()))
             if name in ("TodoWrite", "ToolSearch"):
                 return
             dt = time.time() - t0
             self.max_result_chars = max(self.max_result_chars, int(ev.get("size", 0)))
             if not ev.get("is_error") and ev.get("content"):
                 self.turn_results.append(ev["content"])
-            done = look.tool_done(not ev.get("is_error"), dt, str(ev.get("summary", ""))[:200], self._theme())
-            if line_end is not None:
-                line_end.clearSelection()        # its anchor moved with what was appended since: no selection
-                line_end.insertHtml(done)
-            else:
-                self._append(f"<div>{look.tool_icon(name)} <code>{html.escape(name)}</code>{done}</div>")
+            self.view.step_done(step, not ev.get("is_error"), dt, str(ev.get("summary", ""))[:200])
             self._source_result(name, ev)
         elif kind == "permission_request":
             self._permission_card(ev)
         elif kind == "api_retry":
             what = f"error {ev['status']}" if ev.get("status") else "no answer"
             what += f" ({ev['error']})" if ev.get("error") else ""
-            self._note(f"⚠ The Claude API answered with {what}. Claude Code tries again in "
+            self._note(f"The Claude API answered with {what}. Claude Code tries again in "
                        f"{ev.get('delay_s', 0):.0f} s (attempt {ev.get('attempt')} of {ev.get('max_retries')}).",
                        error=True)
         elif kind == "permission_denied":
@@ -986,21 +871,16 @@ class ChatPanel(SidebarMixin, ApprovalsMixin, AttachmentsMixin, UpdatesMixin, Si
         self.before_picture = None
         if changed and not interrupted:
             self._ask_feedback()
-        parts, icons = [f"Done in {dt:.0f} s"], ["⏱"]
+        parts = [f"Done in {dt:.0f} s"]
         if self.turn_steps:
             parts.append(f"{self.turn_steps} step{'s' if self.turn_steps != 1 else ''}")
-            icons.append("🔧")
         if self.usage.turn_text():
             parts.append(self.usage.turn_text())
-            icons.append("🪙")
         if self.mode() == "api_key" and ev.get("cost_usd"):
             parts.append(f"${ev['cost_usd']:.2f}")
-            icons.append("💵")
         if not interrupted and not getattr(self, "compacting", False):
-            self._append(look.footer([f"{i} {p}" for i, p in zip(icons, parts, strict=True)], self._theme()))
-        self.status.setText("Stopped" if interrupted else " · ".join(parts))
-        self.status.setToolTip("Tokens Claude wrote in this turn (thinking included, as reported by Claude Code) "
-                               "and how much of the model's context window the conversation fills.")
+            self._append(look.footer(parts, self._theme()))
+        self.status.setText("")                    # the line under the answer says it
         self.stopping = False
         _save_history(self._hist_key(), self.view.toHtml())
         self._learn_auto_effort()
@@ -1032,7 +912,7 @@ class ChatPanel(SidebarMixin, ApprovalsMixin, AttachmentsMixin, UpdatesMixin, Si
                 self.attachments = waiting[1]
                 self.send(waiting[0], echo=False)
                 return
-            self._note("🗜 Chat compacted: decisions, dimensions and open points are kept; the next answers "
+            self._note("Chat compacted: decisions, dimensions and open points are kept; the next answers "
                        "cost much less.")
             return
         from ..bridge import paths as bpaths
@@ -1046,7 +926,7 @@ class ChatPanel(SidebarMixin, ApprovalsMixin, AttachmentsMixin, UpdatesMixin, Si
                 or not usage.should_compact(self.usage.context, threshold):
             return
         self.compacting = True
-        self._note(f"🗜 This chat has grown to {usage.short(self.usage.context)} tokens, which every new answer "
+        self._note(f"This chat has grown to {usage.short(self.usage.context)} tokens, which every new answer "
                    "re-reads. Compacting it now (about a minute)…")
         self.send(tips.compact_command(self._current_part()), echo=False)
 
@@ -1057,7 +937,7 @@ class ChatPanel(SidebarMixin, ApprovalsMixin, AttachmentsMixin, UpdatesMixin, Si
         if self.session is not None and code != 0:
             self._note(f"Claude Code ended unexpectedly (code {code}); your next message resumes the "
                        "conversation.", error=True)
-            self._append(_buttons([("Create debug report", "report:", "option")]))
+            self._append_buttons([("Create debug report", "report:", "option")])
         self.session = None
         self.perms.clear()
         self._update_approval_bar()
@@ -1070,6 +950,9 @@ class ChatPanel(SidebarMixin, ApprovalsMixin, AttachmentsMixin, UpdatesMixin, Si
         now = time.time()
         gap = now - getattr(self, "_last_tick", now)
         self._last_tick = now
+        self._follow_theme()
+        if self.perms:
+            self.approve_bar.setVisible(self._bar_needed())
         if not self._working():
             return
         if gap > 5:          # the GUI thread was blocked: FreeCAD computed something, that is not a stall
@@ -1077,7 +960,7 @@ class ChatPanel(SidebarMixin, ApprovalsMixin, AttachmentsMixin, UpdatesMixin, Si
         self.spin = (self.spin + 1) % 4
         text = self.activity.describe(now)
         if text and not self.perms:
-            self.status.setText("◐◓◑◒"[self.spin] + " " + text)
+            self.status.setText(text + "." * self.spin)
         from ..bridge import paths as bpaths
         from ..bridge import settings as bsettings
 
@@ -1086,14 +969,14 @@ class ChatPanel(SidebarMixin, ApprovalsMixin, AttachmentsMixin, UpdatesMixin, Si
         note = self.activity.long_thinking(now, activity.LONG_THINKING_SECONDS)
         if note:
             debuglog.log("long_thinking", note=note)
-            self._note(f"💭 {note}")
+            self._note(note)
         warning = self.activity.stall(now, limit)
         if warning and not self.stall_noted:
             self.stall_noted = True
             debuglog.log("stall", warning=warning, activity=self.activity.phase,
                          freecad_op=getattr(ex, "current_op", ""))
-            self._note(f"⏳ {warning}", error=True)
-            self._append(_buttons([("Stop", "stop:", "deny"), ("Create debug report", "report:", "option")]))
+            self._note(warning, error=True)
+            self._append_buttons([("Stop", "stop:", "deny"), ("Create debug report", "report:", "option")])
 
     def _thought_line(self) -> None:
         secs = self.activity.last_thought_seconds
@@ -1101,10 +984,8 @@ class ChatPanel(SidebarMixin, ApprovalsMixin, AttachmentsMixin, UpdatesMixin, Si
             return
         idx = len(self.thoughts) - 1
         text = self.thoughts[idx] if idx >= 0 else ""
-        label = f"💭 Thought for {secs} s" if secs >= 1 else "💭 Thought briefly"
-        if text.strip():
-            label = f"<a href='think:{idx}'>{label}</a>"
-        self._append(f"<div style='color:#888'><i>{label}</i></div>")
+        self._close_text()                               # what Claude writes next is a new answer below
+        self.view.thought(secs, idx if text.strip() else None)
         self.activity.last_thought_seconds = None
 
     def _report_crashes(self) -> None:
@@ -1113,11 +994,11 @@ class ChatPanel(SidebarMixin, ApprovalsMixin, AttachmentsMixin, UpdatesMixin, Si
         for c in _state.pop("crashes", []):
             first = next((ln for ln in str(c.get("detail", "")).splitlines() if ln.strip()), "")
             debuglog.log("crash_noticed", **c)
-            self._note(f"⚠ FreeCAD crashed on {c.get('started')} while Claude ran {c.get('op')} in "
+            self._note(f"FreeCAD crashed on {c.get('started')} while Claude ran {c.get('op')} in "
                        f"{c.get('doc')}: {first[:120]}. FreeCAD's document recovery offers the last autosave; "
                        "the bridge also keeps copies of unsaved work.", error=True)
-            self._append(_buttons([("Open copies", "snapshots:", "option"),
-                                   ("Create debug report", "report:", "option")]))
+            self._append_buttons([("Open copies", "snapshots:", "option"),
+                                  ("Create debug report", "report:", "option")])
 
     def create_debug_report(self) -> None:
         """Everything needed to understand a problem, in one file (secrets redacted)."""
@@ -1180,16 +1061,6 @@ class ChatPanel(SidebarMixin, ApprovalsMixin, AttachmentsMixin, UpdatesMixin, Si
         dlg.resize(520, 420)
         dlg.show()
 
-    def _render_todos(self, items: list[dict[str, Any]]) -> None:
-        icons = {"completed": "☑", "in_progress": "◐", "pending": "☐"}
-        rows = []
-        for t in items:
-            text = html.escape(str(t.get("content") or t.get("activeForm") or ""))
-            st = t.get("status", "pending")
-            text = f"<s>{text}</s>" if st == "completed" else f"<b>{text}</b>" if st == "in_progress" else text
-            rows.append(f"{icons.get(st, '☐')} {text}")
-        self._append("<table cellpadding='4'><tr><td><b>Tasks</b><br>" + "<br>".join(rows) + "</td></tr></table>")
-
     # ----- drag and drop, attachments
 
     def _show_design_notes(self) -> None:
@@ -1198,19 +1069,7 @@ class ChatPanel(SidebarMixin, ApprovalsMixin, AttachmentsMixin, UpdatesMixin, Si
         if notes is None or not getattr(notes, "Text", ""):
             self._note("This document has no design notes yet.")
             return
-        cur = self.view.textCursor()
-        cur.movePosition(QtGui.QTextCursor.End)
-        cur.insertBlock()
-        if hasattr(cur, "insertMarkdown"):
-            cur.insertMarkdown(look.markdown_for_qt(notes.Text))
-        else:
-            cur.insertText(notes.Text)
-        cur.movePosition(QtGui.QTextCursor.End)
-        cur.insertBlock(QtGui.QTextBlockFormat(), QtGui.QTextCharFormat())   # leave the list
-        lst = cur.currentList()
-        if lst is not None:
-            lst.remove(cur.block())
-        self.view.ensureCursorVisible()
+        self.view.add("claude", md=notes.Text)
 
     def _render_turn_summary(self) -> bool:
         s = turn_summary(self.turn_results)
@@ -1221,15 +1080,15 @@ class ChatPanel(SidebarMixin, ApprovalsMixin, AttachmentsMixin, UpdatesMixin, Si
                 names = ", ".join(s[key][:4]) + (" …" if len(s[key]) > 4 else "")
                 parts.append(f"{len(s[key])} {label} ({html.escape(names)})")
         self.last_result = "; ".join(parts)
-        table = look.changes_table(s, self._theme())
-        if table:
-            self._append(table)
+        line = look.changes_line(s, self._theme())
+        if line:
+            self._append(line)
         if "DesignNotes" in s["created"] + s["changed"]:
-            self._append("<div>📝 <a href='notes:'>Why it looks like this</a> (design notes, saved with the "
+            self._append("<div><a href='notes:'>Why it looks like this</a> (design notes, saved with the "
                          "document)</div>")
         for e in s["errors"][:5]:
-            self._append(look.note(f"{e.get('label') or e.get('name', '?')} is in an error state "
-                                   f"({', '.join(e.get('state', []))})", "error", self._theme()))
+            self._note(f"{e.get('label') or e.get('name', '?')} is in an error state ({', '.join(e.get('state', []))})",
+                       error=True)
         return bool(s["created"] or s["changed"] or s["deleted"])
 
     def _autosave(self) -> None:
@@ -1256,7 +1115,7 @@ class ChatPanel(SidebarMixin, ApprovalsMixin, AttachmentsMixin, UpdatesMixin, Si
                 except Exception as exc:  # noqa: BLE001 (read-only file, full disk)
                     self._note(f"Could not save {doc.Label}: {exc}", error=True)
         if saved:
-            self._append(look.footer([f"💾 Saved {', '.join(saved)}"], self._theme()))
+            self._append(look.footer([f"Saved {', '.join(saved)}"], self._theme()))
         if unsaved:
             self._note(f"{', '.join(unsaved)} has no file yet, so it is lost when FreeCAD closes: ask Claude to "
                        "save it, or use File → Save As.")
@@ -1294,84 +1153,26 @@ class ChatPanel(SidebarMixin, ApprovalsMixin, AttachmentsMixin, UpdatesMixin, Si
 
     # ----- rendering -----
 
-    def _append_buttons(self, items: list[tuple[str, str, str]]) -> None:
-        self._append(_buttons(items))
+    def _append_buttons(self, items: list[tuple[str, str, str]], tips: dict[str, str] | None = None,
+                        text: str = "") -> None:
+        self.view.add("buttons", buttons=[list(i) for i in items], tips=tips or {}, text=text)
 
     def _append(self, fragment: str) -> None:
-        self.view.append(fragment)
-        self._scroll()
+        self.view.add("html", html=fragment)
 
-    def _insert_text(self, text: str) -> None:
-        cursor = self.view.textCursor()
-        cursor.movePosition(QtGui.QTextCursor.End)
-        cursor.insertText(text)
-        self._scroll()
+    def _show_message(self, text: str) -> None:
+        self.view.add("user", text=text, pictures=[a["path"] for a in self.attachments if a["kind"] == "image"],
+                      files=[a["name"] for a in self.attachments if a["kind"] != "image"])
 
     def _close_text(self) -> None:
-        """Replace the streamed plain text of the last answer with rendered Markdown."""
-        if not self.text_open:
-            return
-        self.text_open = False
-        cur = self.view.textCursor()
-        cur.setPosition(self.md_start)
-        cur.movePosition(QtGui.QTextCursor.End, QtGui.QTextCursor.KeepAnchor)
-        if hasattr(cur, "insertMarkdown") and self.md_buf.strip():
-            cur.removeSelectedText()
-            cur.insertMarkdown(look.markdown_for_qt(self.md_buf))
-            self._style_tables(self.md_start)
-            # leave the list/quote/code block, so what follows starts as a normal paragraph
-            cur.movePosition(QtGui.QTextCursor.End)
-            cur.insertBlock(QtGui.QTextBlockFormat(), QtGui.QTextCharFormat())
-            lst = cur.currentList()
-            if lst is not None:
-                lst.remove(cur.block())
-            fmt = cur.blockFormat()
-            fmt.setIndent(0)
-            fmt.setLeftMargin(0)
-            cur.setBlockFormat(fmt)
-        self._scroll()
+        self.view.end_writing()
 
     def _note(self, text: str, error: bool = False) -> None:
-        self._append(look.note(text, "error" if error else "info", self._theme()))
+        self.view.add("note", text=text, error=error)
 
     def _theme(self) -> dict[str, str]:
-        return look.theme(dark=self.view.palette().base().color().lightness() < 128)
-
-    def _style_tables(self, start: int) -> None:
-        """Markdown tables from Claude get lines, a tinted header row and zebra rows."""
-        t = self._theme()
-        doc = self.view.document()
-        seen: set[int] = set()
-        block = doc.findBlock(start)
-        while block.isValid():
-            cur = QtGui.QTextCursor(block)
-            table = cur.currentTable()
-            if table is not None and id(table) not in seen:
-                seen.add(id(table))
-                fmt = table.format()
-                fmt.setBorder(1)
-                fmt.setBorderStyle(QtGui.QTextFrameFormat.BorderStyle_Solid)
-                fmt.setBorderBrush(QtGui.QBrush(QtGui.QColor(t["table_line"])))
-                fmt.setCellSpacing(0)
-                fmt.setCellPadding(4)
-                if hasattr(fmt, "setBorderCollapse"):
-                    fmt.setBorderCollapse(True)
-                table.setFormat(fmt)
-                for r in range(table.rows()):
-                    for c in range(table.columns()):
-                        cell = table.cellAt(r, c)
-                        cf = cell.format()
-                        if r == 0:
-                            cf.setBackground(QtGui.QColor(t["table_head"]))
-                            cf.setFontWeight(QtGui.QFont.Bold)
-                        elif r % 2 == 0:
-                            cf.setBackground(QtGui.QColor(t["zebra"]))
-                        cell.setFormat(cf)
-            block = block.next()
-
-    def _scroll(self) -> None:
-        bar = self.view.verticalScrollBar()
-        bar.setValue(bar.maximum())
+        """Names of colours instead of colours: stored entries follow a change between light and dark."""
+        return look.TOKENS
 
     def transcript(self) -> str:
         return self.view.toPlainText()

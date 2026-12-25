@@ -77,8 +77,8 @@ def test_text_must_be_text(tmp_path):
 
 
 def test_chip_text():
-    assert dropping.chip_text({"kind": "pdf", "name": "sheet.pdf"}) == "📄 sheet.pdf"
-    assert dropping.chip_text({"kind": "folder", "name": "parts"}) == "📁 parts"
+    assert dropping.chip_text({"kind": "pdf", "name": "sheet.pdf"}) == "sheet.pdf"
+    assert dropping.chip_text({"kind": "folder", "name": "parts"}) == "parts"
     assert dropping.chip_text({"kind": "image", "name": "a" * 40}).endswith("…")
     assert "path" in dropping.chip_tip({"kind": "file", "name": "blob.bin"})
     assert "content" in dropping.chip_tip({"kind": "text", "name": "a.txt"})

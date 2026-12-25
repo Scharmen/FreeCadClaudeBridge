@@ -8,9 +8,7 @@ from typing import Any
 from PySide import QtCore, QtWidgets
 
 from .common import (
-    BUTTON_COLORS,
     _always_label,
-    _buttons,
     _params,
 )
 from .stream import (
@@ -25,7 +23,7 @@ class ApprovalsMixin:
     def _on_auto_toggled(self, on: bool) -> None:
         _params().SetBool("AutoApprove", on)
         if on:
-            self._note("⚡ Auto is on: Claude's actions are allowed, its questions answered with the recommended "
+            self._note("Auto is on: Claude's actions are allowed, its questions answered with the recommended "
                        "option and its plans accepted, without asking you.", error=True)
             for rid in list(self.perms):
                 self._auto_answer(self.perms.pop(rid))
@@ -39,7 +37,7 @@ class ApprovalsMixin:
         inp = auto_answers(ev["tool"], ev.get("input") or {})
         self.session.answer_permission(ev["request_id"], "allow", inp)
         picked = "; ".join(f"{q} → {a}" for q, a in (inp.get("answers") or {}).items())
-        self._note(f"⚡ Auto-answered: {picked}" if picked else f"⚡ Auto-allowed: {ev.get('summary', ev['tool'])}")
+        self._note(f"Auto-answered: {picked}" if picked else f"Auto-allowed: {ev.get('summary', ev['tool'])}")
 
     def _permission_card(self, ev: dict[str, Any]) -> None:
         rid, tool, inp = ev["request_id"], ev["tool"], ev.get("input") or {}
@@ -54,23 +52,19 @@ class ApprovalsMixin:
         qs = questions(tool, inp)
         if qs:                                          # Claude asks the user something: options as buttons
             ev["questions"], ev["answers"] = qs, {}
-            parts = ["<table border='1' cellspacing='0' cellpadding='6' width='100%'><tr><td>"
-                     "<b>❓ Claude asks</b>"]
-            for qi, q in enumerate(qs):
-                parts.append(f"<br><b>{html.escape(q['header'] or '')}</b> {html.escape(q['question'])}")
-                descs = q.get("descriptions") or []
-                parts.append(_buttons([(opt, f"perm:ans:{rid}:{qi}:{oi}", "option")
-                                       for oi, opt in enumerate(q["options"])],
-                                      tip={f"perm:ans:{rid}:{qi}:{oi}": d for oi, d in enumerate(descs) if d}))
-            parts.append(_buttons([("Skip", f"perm:deny:{rid}", "deny")]) + "</td></tr></table>")
-            self._append("".join(parts))
+            rows = [{"html": f"<b>{html.escape(q['header'] or '')}</b> {html.escape(q['question'])}",
+                     "buttons": [[opt, f"perm:ans:{rid}:{qi}:{oi}", "option"] for oi, opt in enumerate(q["options"])],
+                     "tips": {f"perm:ans:{rid}:{qi}:{oi}": d for oi, d in enumerate(q.get("descriptions") or []) if d}}
+                    for qi, q in enumerate(qs)]
+            rows.append({"html": "", "buttons": [["Skip", f"perm:deny:{rid}", "deny"]]})
+            self.view.add("card", id=rid, title="Claude asks", html="", rows=rows)
             self._update_approval_bar()
             QtWidgets.QApplication.alert(self)
             return
 
         def mono(text: str) -> str:   # wraps inside the narrow panel, unlike <pre>
-            return ("<div style='font-family:monospace; white-space:pre-wrap'>"
-                    + html.escape(text).replace("\n", "<br>") + "</div>")
+            return ("<div style='white-space:pre-wrap'><code>"
+                    + html.escape(text).replace("\n", "<br>") + "</code></div>")
 
         detail = mono(ev.get("summary", "").split(": ", 1)[-1])
         if inp.get("command"):
@@ -89,15 +83,12 @@ class ApprovalsMixin:
         always = _always_label(ev.get("suggestions") or [], short_tool_name(tool))
         ev["always_label"] = always
         short = always if len(always) <= 36 else always[:33].rstrip() + "…"
-        title = ("📋 Claude has a plan" if tool == "ExitPlanMode"
-                 else f"🔐 Claude wants to use {html.escape(short_tool_name(tool))}")
+        title = ("Claude has a plan" if tool == "ExitPlanMode"
+                 else f"Claude wants to use {short_tool_name(tool)}")
         first = "Accept plan" if tool == "ExitPlanMode" else "Allow once"
-        self._append(
-            "<table border='1' cellspacing='0' cellpadding='6' width='100%'><tr><td>"
-            f"<b>{title}</b><br>{detail}"
-            + _buttons([(first, f"perm:allow:{rid}", "allow"), (short, f"perm:always:{rid}", "always"),
-                        ("Deny", f"perm:deny:{rid}", "deny")], tip={f"perm:always:{rid}": always})
-            + "</td></tr></table>")
+        self.view.add("card", id=rid, title=title, html=detail, rows=[{
+            "html": "", "buttons": [[first, f"perm:allow:{rid}", "allow"], [short, f"perm:always:{rid}", "always"],
+                                    ["Deny", f"perm:deny:{rid}", "deny"]], "tips": {f"perm:always:{rid}": always}}])
         self.status.setText("Waiting for your approval…")
         self._update_approval_bar()
         QtWidgets.QApplication.alert(self)
@@ -117,17 +108,16 @@ class ApprovalsMixin:
         if is_q:
             qi, q = next(((i, q) for i, q in enumerate(ev["questions"]) if q["question"] not in ev["answers"]),
                          (0, ev["questions"][0]))
-            text = f"❓ {q['question']}"
+            text = str(q['question'])
             for oi, opt in enumerate(q["options"]):
                 btn = QtWidgets.QPushButton(opt)
                 descs = q.get("descriptions") or []
                 btn.setToolTip(descs[oi] if oi < len(descs) and descs[oi] else "Answer with this option")
-                btn.setStyleSheet(f"QPushButton {{ background-color: {BUTTON_COLORS['option']}; color: white; "
-                                  "border-radius: 4px; padding: 3px 8px; font-weight: bold; }")
+                btn.setObjectName("pill")
                 btn.clicked.connect(lambda _=False, r=ev["request_id"], a=qi, b=oi: self._answer_question(r, a, b))
                 self.option_lay.addWidget(btn)
         else:
-            text = f"🔐 {ev.get('summary', ev['tool'])}"
+            text = str(ev.get('summary', ev['tool']))
         metrics = self.approve_label.fontMetrics()
         self.approve_label.setText(metrics.elidedText(text + more, QtCore.Qt.ElideMiddle,
                                                       max(120, self.approve_label.width())))
@@ -141,7 +131,11 @@ class ApprovalsMixin:
                                               else "Allow this action once")
         self.approve_btns["deny"].setToolTip("Skip this question; Claude goes on without your answer" if is_q
                                              else "Refuse this action; Claude is told and tries something else")
-        self.approve_bar.setVisible(True)
+        self.approve_bar.setVisible(self._bar_needed())
+
+    def _bar_needed(self) -> bool:
+        """The card in the chat has the same buttons; the bar is for when that card may be out of sight."""
+        return len(self.perms) > 1 or not self.view.stick
 
     def _bar_answer(self, decision: str) -> None:
         rid = next(iter(self.perms), None)
@@ -157,9 +151,12 @@ class ApprovalsMixin:
         if oi >= len(q["options"]):
             return
         ev["answers"][q["question"]] = q["options"][oi]
-        self._note(f"{q['header'] or q['question']}: {q['options'][oi]}")
+        if len(ev["questions"]) > len(ev["answers"]):
+            self._note(f"{q['header'] or q['question']}: {q['options'][oi]}")
         if len(ev["answers"]) == len(ev["questions"]):
             self.perms.pop(rid, None)
+            self.view.close_card(rid, "\n".join(f"{x['question']} {ev['answers'][x['question']]}"
+                                                for x in ev["questions"]))
             self.session.answer_permission(rid, "allow", answered_input(ev.get("input") or {}, ev["answers"]))
             self.status.setText("Claude is working…")
         self._update_approval_bar()
@@ -177,8 +174,9 @@ class ApprovalsMixin:
                                        message or "The user declined this action.")
         self._update_approval_bar()
         verdict = {"allow": "✓ Allowed once", "always": "✓ Allowed", "deny": "✗ Denied"}[decision]
-        self._note(f"{verdict}: {ev.get('summary', ev['tool'])}"
-                   + (". Type what Claude should do instead." if decision == "deny" else ""))
+        self.view.close_card(rid, verdict)
+        if decision == "deny":
+            self._note("Type what Claude should do instead.")
         if decision == "deny":
             self.input.setFocus()
         self.status.setText("Claude is working…")

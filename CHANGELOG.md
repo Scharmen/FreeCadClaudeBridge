@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased – a new look for the chat
+
+- Every message is its own element: yours in a round bubble on the right, Claude's answer as plain text, questions and permission requests as cards that keep the answer you gave. Answers are formatted while they are written.
+- The steps between two answers are one line, such as "Read the model, ran FreeCAD code · 4 steps · 12 s". A click shows each step with its input, time and error. Web addresses and compared pictures stay visible without a click.
+- Model, effort and permissions moved into the text field, which grows with the text. One button sends, and stops Claude while it works. The title row has the conversation's name, the plan usage, a new conversation, 3D print, the model's files and the menu.
+- Line icons instead of emoji, and own colours for FreeCAD's light and dark themes; the chat follows when the theme changes.
+- Pictures have the width of the chat and shrink with it. Scrolling up while Claude writes no longer jumps back down; an arrow leads to the newest message.
+- Chats from older versions open as before, and an older version can still read chats saved by this one. Long chats open with their last 60 entries; "Show earlier messages" brings in more.
+
 ## 1.25.0 – see what Claude compares and reads
 
 - The chat shows the pictures Claude compares: your picture next to the model, with the file's name, the view, and the site it was loaded from when Claude used `curl` or `wget` with a file name. Other pictures Claude looks at appear smaller, each once per answer; a click opens one in full size.

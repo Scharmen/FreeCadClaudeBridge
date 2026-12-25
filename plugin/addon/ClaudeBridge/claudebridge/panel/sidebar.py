@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import html
 import os
 import time
 from typing import Any
@@ -11,9 +10,8 @@ import FreeCAD as App
 import FreeCADGui as Gui
 from PySide import QtCore, QtGui, QtWidgets
 
-from . import conversations, debuglog, look
+from . import chatlog, conversations, debuglog, look
 from .common import (
-    _buttons,
     _doc_key,
     _history_path,
     _load_history,
@@ -28,27 +26,21 @@ from .widgets import DEPTH_ROLE, SUBTITLE_ROLE, _ConversationDelegate
 class SidebarMixin:
     def _build_sidebar(self) -> QtWidgets.QWidget:
         side = QtWidgets.QWidget()
+        side.setObjectName("chatSide")
+        side.setAttribute(QtCore.Qt.WA_StyledBackground, True)
         v = QtWidgets.QVBoxLayout(side)
-        v.setContentsMargins(6, 6, 0, 6)
+        v.setContentsMargins(8, 8, 6, 6)
         top = QtWidgets.QHBoxLayout()
         title = QtWidgets.QLabel("<b>Conversations</b>")
         top.addWidget(title, 1)
-        new_btn = QtWidgets.QToolButton()
-        new_btn.setText("＋")
-        new_btn.setToolTip("New conversation")
-        new_btn.clicked.connect(self.new_conversation)
-        top.addWidget(new_btn)
-        desk_btn = QtWidgets.QToolButton()
-        desk_btn.setText("↗")
-        desk_btn.setToolTip("Open the current conversation in the Claude Desktop app")
-        desk_btn.clicked.connect(self.open_in_desktop)
-        top.addWidget(desk_btn)
+        top.addWidget(self._icon_button("open", "Open the current conversation in the Claude Desktop app",
+                                        lambda: self.open_in_desktop()))
         v.addLayout(top)
         self.conv_list = QtWidgets.QListWidget()
         self.conv_list.setItemDelegate(_ConversationDelegate(self.conv_list))
         self.conv_list.setMouseTracking(True)
         self.conv_list.setFrameShape(QtWidgets.QFrame.NoFrame)
-        self.conv_list.setStyleSheet("QListWidget { background: transparent; }")
+        self.conv_list.setObjectName("chatList")
         self.conv_list.setHorizontalScrollBarPolicy(QtCore.Qt.ScrollBarAlwaysOff)
         self.conv_list.setContextMenuPolicy(QtCore.Qt.CustomContextMenu)
         self.conv_list.customContextMenuRequested.connect(self._conversation_menu)
@@ -89,6 +81,7 @@ class SidebarMixin:
     def refresh_conversations(self) -> None:
         """Conversations grouped by project (FreeCAD document), the current one first. Within a project
         the most recent activity is on top; opening one does not move it."""
+        self._update_title()
         lst = self.conv_list
         lst.blockSignals(True)
         lst.clear()
@@ -107,11 +100,11 @@ class SidebarMixin:
             font.setPointSizeF(max(7.0, font.pointSizeF() * 0.8))
             font.setBold(True)
             it.setFont(font)
-            it.setForeground(QtGui.QColor("#888"))
+            it.setForeground(QtGui.QColor(self.colors["muted"]))
             lst.addItem(it)
 
         def entry(text: str, sub: str, data: tuple, tip: str, current: bool, nested: bool = False) -> None:
-            it = QtWidgets.QListWidgetItem(("🧩 " if nested else "") + text)
+            it = QtWidgets.QListWidgetItem(text)
             it.setData(DEPTH_ROLE, 1 if nested else 0)
             flags = QtCore.Qt.ItemIsEnabled | QtCore.Qt.ItemIsSelectable
             if data[0] == "conv" and not nested:
@@ -142,8 +135,8 @@ class SidebarMixin:
                     continue
                 subs = sum(1 for s in group["items"] if s.get("parent") == c["id"]) + \
                     sum(1 for p in self.store.pending_subs(key) if p["parent"] == c["id"])
-                when = _when(stamp) + (f" · 🧩 {subs} sub chat{'s' if subs != 1 else ''}" if subs else "")
-                entry(("📌 " if c.get("pinned") else "") + c["title"], when, ("conv", key, c["id"]),
+                when = _when(stamp) + (f" · {subs} sub chat{'s' if subs != 1 else ''}" if subs else "")
+                entry(c["title"], ("Pinned · " if c.get("pinned") else "") + when, ("conv", key, c["id"]),
                       f"{c['title']}\nProject: {group['label']}\nSession {c['id']}\n"
                       "Drag to reorder; right-click for more (also: a sub chat for one part)", current)
                 for p in self.store.pending_subs(key):
@@ -178,22 +171,20 @@ class SidebarMixin:
         newer = path and os.path.exists(path) and (not saved or os.path.getmtime(path) >
                                                    os.path.getmtime(_history_path(self._hist_key())) + 1)
         if item and newer:
-            parts = []
-            t = self._theme()
-            for role, text in conversations.transcript(path):
-                body = html.escape(text).replace("\n", "<br>")
+            log = chatlog.ChatLog()
+            for i, (role, text) in enumerate(conversations.transcript(path)):
                 if role == "user":
-                    parts.append(look.user_bubble(text, "", t))
+                    log.add("user", text=text)
                 elif role == "assistant":
-                    parts.append(look.claude_header(t) + f"<p>{body}</p>")
+                    log.add("claude", md=text)
                 else:
-                    parts.append(f"<div><font color='{t['muted']}'>⚙ {body}</font></div>")
-            self.view.setHtml("".join(parts))
+                    log.step_start(str(i), text, look.step_text(text), "")
+            log.end_steps()
+            self.view.load(log)
             self._note("Redrawn from the session file (it continued outside this panel).")
         else:
             self.view.setHtml(saved)
         self.refresh_conversations()
-        self._scroll()
 
     def _on_conversation_item(self, item: QtWidgets.QListWidgetItem) -> None:
         data = item.data(QtCore.Qt.UserRole)
@@ -445,10 +436,10 @@ class SidebarMixin:
             for p in parts:
                 self.store.add_pending_sub(self.current_key, main["id"], p)
             self.refresh_conversations()
-        self._append("<p>🧩 <b>Sub chats</b> — listed under this chat on the left; each starts with this chat's "
-                     "history and changes only its part:</p>"
-                     + _buttons([(f"🧩 {p['label']}", f"sub:{p['name']}", "option") for p in parts],
-                                tip={f"sub:{p['name']}": f"Open a sub chat for {p['label']}" for p in parts}))
+        self._append_buttons([(p["label"], f"sub:{p['name']}", "option") for p in parts],
+                             tips={f"sub:{p['name']}": f"Open a sub chat for {p['label']}" for p in parts},
+                             text="Sub chats, listed under this chat on the left; each starts with this chat's "
+                                  "history and changes only its part:")
 
     def _open_pending_sub(self, key: str, name: str, parent: str) -> None:
         """A prepared sub chat from the list: show it (opening its model first if needed)."""
@@ -530,9 +521,9 @@ class SidebarMixin:
         when = recovery.copy_time(copy)
         self._note(f"The part {label} is not in the model any more: most likely its work was never saved and "
                    f"was lost when FreeCAD closed. The safety copy from {when} still has it.", error=True)
-        self._append(_buttons([(f"Open the copy from {when}", f"restorecopy:{copy}", "allow")],
-                              tip={f"restorecopy:{copy}": "Opens it as a separate, unsaved document; your model "
-                                                          "stays as it is"}))
+        self._append_buttons([(f"Open the copy from {when}", f"restorecopy:{copy}", "allow")],
+                             {f"restorecopy:{copy}": "Opens it as a separate, unsaved document; your model stays "
+                                                     "as it is"})
 
     def _open_safety_copy(self, path: str) -> None:
         """Open a safety copy as a separate, unsaved document (the copy itself stays untouched)."""

@@ -148,6 +148,9 @@ def test_the_chat_shows_what_is_compared_and_what_comes_from_the_web(panel, tmp_
     assert wait_for("'On it again.' in p.transcript() and not p._working()"), py(PANEL + "_result = p.transcript()")
     text = py(PANEL + "_result = p.transcript()")
     assert "front.png (from www.example.com) ↔ model, front" in text
+    kinds = py(PANEL + "_result = [i['k'] for i in p.view.log.items if i['k'] != 'note']")
+    assert kinds[:4] == ["user", "steps", "pictures", "claude"], "four steps are one line"
+    assert "Searched the web, read a web page, ran a command and more · 4 steps" in text
     assert "RS 5 press pictures" in text and "reads www.example.com/press" in text and "Length and width" in text
     assert py(PANEL + "import re\nh = p.view.toHtml()\n_result = [len(re.findall(r'<img src=.[^>]*/img/seen/', h)), "
                       "'https://www.example.com/rs5/front.png' in h]") == [1, True]
@@ -304,3 +307,108 @@ def test_export_without_claude(panel, tmp_path):
     names = py(PANEL + "p.show_files()\n_result = [p.files_dialog.list.item(i).text() "
                        "for i in range(p.files_dialog.list.count())]\np.files_dialog.close()")
     assert any("Toy.3mf" in n for n in names) and any("Lid.3mf" in n for n in names)
+
+
+def test_one_button_sends_and_stops(panel):
+    look = PANEL + "_result = [p.send_btn.accessibleName(), p.send_btn.property('idle')]"
+    assert py(PANEL + "p.input.clear()\n" + look) == ["Send", "true"]
+    assert py(PANEL + "p._busy(True)\n" + look) == ["Stop", "false"]
+    assert py(PANEL + "p.input.setPlainText('and a door')\n" + look) == ["Send", "false"], "it is queued"
+    assert py(PANEL + "p.input.clear()\np._busy(False)\n" + look) == ["Send", "true"]
+
+
+def test_model_effort_and_permissions_are_chosen_in_the_chips(panel):
+    old = py(PANEL + "P = common._params()\n_result = [P.GetString('Model', 'default'), P.GetString('Effort', '')]")
+    try:
+        texts = py(PANEL + "m = p.model_chip.menu()\np._fill_model_menu(m)\n_result = [a.text() for a in m.actions()]")
+        assert "Model" in texts and "high" in texts
+        assert py(PANEL + "p._fill_model_menu(p.model_chip.menu())\n"
+                  "next(a for a in p.model_chip.menu().actions() if a.text() == 'high').trigger()\n"
+                  "_result = [common._params().GetString('Effort', ''), p.model_chip.text()]")[0] == "high"
+        assert "high" in py(PANEL + "_result = p.model_chip.text()")
+        for _ in range(2):                                    # the Auto entry survives a refill
+            assert "Auto: allow" in py(PANEL + "p._fill_mode_menu(p.mode_chip.menu())\n"
+                                               "_result = p.mode_chip.menu().actions()[-1].text()")
+    finally:
+        py(PANEL + f"p._select_quiet(p.model_box, {old[0]!r})\np._select_quiet(p.effort_box, {old[1]!r})")
+
+
+def test_a_permission_request_is_a_card_that_keeps_the_answer(panel):
+    ev = dict(kind="permission_request", request_id="r1", tool="Bash", input=dict(command="ls <x>"),
+              summary="Bash: ls <x>", suggestions=[])
+    state = py(PANEL + f"""
+sent = []
+class Session:
+    busy = False
+    session_id = None
+    def answer_permission(self, *a): sent.append(a[:2])
+    def running(self): return False
+    def close(self): pass
+    def blockSignals(self, on): pass
+was, p.session = p.session, Session()
+auto = p.auto_btn.isChecked()
+p.auto_btn.blockSignals(True); p.auto_btn.setChecked(False); p.auto_btn.blockSignals(False)
+try:
+    p._permission_card({ev!r})
+    card = dict(p.view.log.items[-1])
+    p.view.open_link("perm:allow:r1")
+finally:
+    p.session = was
+    p.auto_btn.blockSignals(True); p.auto_btn.setChecked(auto); p.auto_btn.blockSignals(False)
+_result = dict(card=card, sent=sent, after=p.view.log.items[-1], text=p.transcript())
+""")
+    assert state["card"]["title"] == "Claude wants to use Bash" and "ls &lt;x&gt;" in state["card"]["html"]
+    assert state["sent"] == [["r1", "allow"]] and state["after"]["done"].startswith("✓ Allowed once")
+    assert "ls <x>" in state["text"]
+
+
+def test_a_long_chat_opens_fast_and_older_messages_come_on_request(panel):
+    state = py(PANEL + """
+import time
+from claudebridge.panel import chatlog, chat_view
+log = chatlog.ChatLog()
+for i in range(400):
+    log.add("user", text=f"question {i}")
+    log.step_start(str(i), "view", "Looked at the model", ""); log.step_done(str(i), True, 1.0)
+    log.add("claude", md="Some **text** with a list\\n\\n- one\\n- two\\n\\n| a | b |\\n|---|---|\\n| 1 | 2 |")
+t0 = time.time()
+saved = log.dumps(p.colors)
+p.view.setHtml(saved)
+opened = time.time() - t0
+few = len(p.view.entries)
+p.view._show_earlier()
+more = len(p.view.entries)
+for i in range(130):
+    p.view.add("note", text="x")
+p.view.add("user", text="last")
+_result = dict(opened=opened, few=few, more=more, after=len(p.view.entries), all=len(p.view.log.items),
+               same=p.view.log.items[0]["text"])
+p.view.clear()
+""")
+    assert state["few"] == 60 and state["more"] == 120 and state["after"] <= 61
+    assert state["all"] == 1331 and state["same"] == "question 0"
+    assert state["opened"] < 3, state
+
+
+def test_the_chat_follows_freecads_light_and_dark(panel):
+    state = py(PANEL + """
+from PySide import QtGui
+def base(color):
+    pal = p.probe.palette()
+    pal.setColor(QtGui.QPalette.Base, QtGui.QColor(color))
+    p.probe.setPalette(pal)
+    p._follow_theme()
+    return [p.dark, p.view.theme["page"], p.grab().toImage().pixelColor(p.width() - 30, p.height() // 2).lightness()]
+old = p.probe.palette()
+css = p.probe.styleSheet()
+p.view.clear()
+_result = []
+for c in ("#ffffff", "#202020"):
+    p.probe.setStyleSheet("QTextBrowser { background-color: " + c + "; }")
+    _result.append(base(c))
+p.probe.setStyleSheet(css)
+p.probe.setPalette(old)
+p._follow_theme()
+""")
+    assert state[0][0] is False and state[1][0] is True and state[0][1] != state[1][1]
+    assert state[0][2] > 200 and state[1][2] < 80

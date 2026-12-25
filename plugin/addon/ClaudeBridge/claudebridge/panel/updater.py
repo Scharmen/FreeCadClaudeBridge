@@ -16,8 +16,8 @@ from typing import Any
 
 from PySide import QtCore
 
-from . import debuglog, updates
-from .common import _buttons, _params
+from . import debuglog, look, updates
+from .common import _params
 
 
 class _Relay(QtCore.QObject):
@@ -118,14 +118,13 @@ class UpdatesMixin:
 
         if updates.is_newer(latest, __version__):
             self.update_available = latest
-            self.version_label.setText(f"<a href='update:' style='color:#e08a00'>v{__version__} → {latest}</a>")
+            self.version_label.setText(f"<a href='update:' style='color:{look.ACCENT}'>Update to {latest}</a>")
+            self.version_label.show()
             self.version_label.setToolTip(f"ClaudeBridge {latest} is available; you run {__version__}. "
                                           "Click to update the plugin and the addon.")
         else:
             self.update_available = None
-            self.version_label.setText(f"v{__version__}")
-            self.version_label.setToolTip(f"ClaudeBridge addon version {__version__}. After an update, restart "
-                                          "FreeCAD to load the new version.")
+            self.version_label.hide()
 
     # ----- the update
 
@@ -205,8 +204,8 @@ class UpdatesMixin:
                 self._update_offered = latest
                 self._note(f"ClaudeBridge {latest} is available; you run {__version__}. Updating refreshes the "
                            "Claude Code plugin and installs the addon; FreeCAD loads it after a restart.")
-                self._append(_buttons([("Update now", "update:", "allow")],
-                                      tip={"update:": f"Update the plugin and the addon to {latest}"}))
+                self._append_buttons([("Update now", "update:", "allow")],
+                                     {"update:": f"Update the plugin and the addon to {latest}"})
             elif manual:
                 self._note(f"ClaudeBridge {__version__} is the latest version.")
         elif kind == "check_failed":
@@ -230,6 +229,7 @@ class UpdatesMixin:
                            "a folder, push or pull there first.")
                 return
             self._update_noted = True              # the "installed, restart" note below replaces the usual one
-            self.version_label.setText(f"<span style='color:#2e7d32'>v{__version__} → {version} installed</span>")
+            self.version_label.setText(f"{version} installed")
+            self.version_label.show()
             self.version_label.setToolTip("Restart FreeCAD to load the new version.")
             self._note(f"ClaudeBridge {version} is installed. Save your work and restart FreeCAD to load it.")

@@ -7,6 +7,7 @@ from typing import TYPE_CHECKING, Any
 
 from PySide import QtCore, QtGui, QtWidgets
 
+from . import look
 from .common import (
     doc_key,
 )
@@ -41,12 +42,13 @@ class _ActiveDocWatcher:
 
 
 DEPTH_ROLE = QtCore.Qt.UserRole + 2        # 1 for a sub chat (drawn indented under its main chat)
-SUB_ACCENT = "#d9822b"
 SUBTITLE_ROLE = QtCore.Qt.UserRole + 1
 
 
 class _ConversationDelegate(QtWidgets.QStyledItemDelegate):
     """Two-line rows like the Claude Desktop sidebar: title (elided) over a small grey subtitle."""
+
+    colors: dict[str, str] = look.theme()
 
     def paint(self, painter: QtGui.QPainter, option: Any, index: Any) -> None:  # noqa: N802 (Qt API)
         if index.data(QtCore.Qt.UserRole) is None:             # section header
@@ -56,11 +58,10 @@ class _ConversationDelegate(QtWidgets.QStyledItemDelegate):
             return      # repainting while FreeCAD loads a document (its progress bar runs the event loop) crashes
         painter.save()
         painter.setRenderHint(QtGui.QPainter.Antialiasing)
-        pal = option.palette
-        fg = pal.text().color()
+        fg = QtGui.QColor(self.colors["text"])
         r = option.rect.adjusted(2, 1, -4, -1)
         if index.data(DEPTH_ROLE):                             # a sub chat: indented on a tree line
-            line = QtGui.QColor(SUB_ACCENT)
+            line = QtGui.QColor(self.colors["line"])
             painter.setPen(QtGui.QPen(line, 2))
             x = option.rect.x() + 12
             painter.drawLine(x, option.rect.top(), x, option.rect.center().y())
@@ -68,9 +69,8 @@ class _ConversationDelegate(QtWidgets.QStyledItemDelegate):
             r = option.rect.adjusted(24, 1, -4, -1)
         if option.state & QtWidgets.QStyle.State_Selected:
             painter.setPen(QtCore.Qt.NoPen)
-            painter.setBrush(pal.highlight())
+            painter.setBrush(QtGui.QColor(self.colors["hover"]))
             painter.drawRoundedRect(r, 6, 6)
-            fg = pal.highlightedText().color()
         elif option.state & QtWidgets.QStyle.State_MouseOver:
             hover = QtGui.QColor(fg)
             hover.setAlphaF(0.08)
@@ -87,8 +87,7 @@ class _ConversationDelegate(QtWidgets.QStyledItemDelegate):
         small = QtGui.QFont(font)
         small.setPointSizeF(max(7.0, font.pointSizeF() * 0.85))
         sfm = QtGui.QFontMetrics(small)
-        grey = QtGui.QColor(fg)
-        grey.setAlphaF(0.6)
+        grey = QtGui.QColor(self.colors["muted"])
         painter.setFont(small)
         painter.setPen(grey)
         sub = str(index.data(SUBTITLE_ROLE) or "")
@@ -150,6 +149,15 @@ class _Input(_DropMixin, QtWidgets.QPlainTextEdit):
         super().__init__()
         self.setAcceptDrops(True)
         self.completer: QtWidgets.QCompleter | None = None
+        self.document().documentLayout().documentSizeChanged.connect(lambda *_: self._grow())
+        self._grow()
+
+    def _grow(self) -> None:
+        """As high as the text, from two to nine lines."""
+        lines = max(2, min(9, round(self.document().size().height())))
+        height = lines * self.fontMetrics().lineSpacing() + 10
+        if height != self.maximumHeight():
+            self.setFixedHeight(height)
 
     def set_commands(self, commands: list[tuple[str, str]]) -> None:
         """Slash commands for completion: (name, description)."""
@@ -203,71 +211,3 @@ class _Input(_DropMixin, QtWidgets.QPlainTextEdit):
             self.dropped.emit(mime, None)
             return
         super().insertFromMimeData(mime)
-
-
-class _ChatView(_DropMixin, QtWidgets.QTextBrowser):
-    """The conversation. Accepts drops like the input; pictures in it can be dragged out."""
-
-    dropped = QtCore.Signal(object, object)
-
-    def __init__(self) -> None:
-        super().__init__()
-        self.setAcceptDrops(True)
-        self._press: QtCore.QPoint | None = None
-
-    def _tooltip_at(self, pos: QtCore.QPoint) -> str:
-        """The hover text of a button in the chat (its title attribute)."""
-        hit = self.cursorForPosition(pos).position()
-        for p in (hit + 1, hit):
-            cur = QtGui.QTextCursor(self.document())
-            cur.setPosition(max(0, min(p, self.document().characterCount() - 1)))
-            tip = cur.charFormat().toolTip()
-            if tip:
-                return tip
-        return ""
-
-    def viewportEvent(self, e: Any) -> bool:  # noqa: N802 (Qt API)
-        if e.type() == QtCore.QEvent.ToolTip:
-            tip = self._tooltip_at(e.pos())
-            if tip:
-                QtWidgets.QToolTip.showText(e.globalPos(), tip, self.viewport())
-            else:
-                QtWidgets.QToolTip.hideText()
-                e.ignore()
-            return True
-        return super().viewportEvent(e)
-
-    def _image_at(self, pos: QtCore.QPoint) -> str | None:
-        hit = self.cursorForPosition(pos).position()
-        for p in (hit, hit + 1):
-            cur = QtGui.QTextCursor(self.document())
-            cur.setPosition(max(0, min(p, self.document().characterCount() - 1)))
-            fmt = cur.charFormat()
-            if fmt.isImageFormat():
-                path = QtCore.QUrl(fmt.toImageFormat().name()).toLocalFile()
-                if path and os.path.isfile(path):
-                    return path
-        return None
-
-    def mousePressEvent(self, e: Any) -> None:  # noqa: N802 (Qt API)
-        self._press = e.position().toPoint() if e.button() == QtCore.Qt.LeftButton else None
-        super().mousePressEvent(e)
-
-    def mouseMoveEvent(self, e: Any) -> None:  # noqa: N802 (Qt API)
-        pos = e.position().toPoint()
-        if self._press is not None and (e.buttons() & QtCore.Qt.LeftButton) and \
-                (pos - self._press).manhattanLength() > QtWidgets.QApplication.startDragDistance():
-            path = self._image_at(self._press)
-            if path:
-                mime = QtCore.QMimeData()
-                mime.setUrls([QtCore.QUrl.fromLocalFile(path)])
-                mime.setImageData(QtGui.QImage(path))
-                drag = QtGui.QDrag(self)
-                drag.setMimeData(mime)
-                pix = QtGui.QPixmap(path)
-                if not pix.isNull():
-                    drag.setPixmap(pix.scaledToWidth(min(160, pix.width())))
-                self._press = None
-                drag.exec(QtCore.Qt.CopyAction)
-                return
-        super().mouseMoveEvent(e)

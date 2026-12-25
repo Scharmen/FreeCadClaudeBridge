@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import html
 import os
 import time
 from typing import Any
@@ -28,9 +27,8 @@ class AttachmentsMixin:
         folder = os.path.join(paths.bridge_dir(), "history", "img")
         os.makedirs(folder, exist_ok=True)
         path = os.path.join(folder, time.strftime("%Y%m%d-%H%M%S") + ".png")
-        width = max(200, min(600, self.view.viewport().width() - 30))
-        gdoc.ActiveView.saveImage(path, width, int(width * 0.75), "Current")
-        self._append(f"<p><img src='{QtCore.QUrl.fromLocalFile(path).toString()}' width='{width}'></p>")
+        gdoc.ActiveView.saveImage(path, 1000, 750, "Current")
+        self.view.add("pictures", pictures=[["", path]], caption="", width=600)
         _save_history(self._hist_key(), self.view.toHtml())
 
     def attach_files(self) -> None:
@@ -71,19 +69,8 @@ class AttachmentsMixin:
         self._render_attachments()
         if att["kind"] == "cad":
             link = QtCore.QUrl.toPercentEncoding(path).data().decode()
-            self._append(f"<div style='color:#666'>📦 {html.escape(att['name'])}: "
-                         f"<a href='import:{link}'>Import into FreeCAD</a></div>")
+            self._append_buttons([("Import into FreeCAD", f"import:{link}", "option")], text=att["name"])
         self.input.setFocus()
-
-    def _attachments_html(self) -> str:
-        """The attachments as they show in the user's bubble: pictures small, files by name."""
-        parts = []
-        for a in self.attachments:
-            if a["kind"] == "image":
-                parts.append(f"<img src='{QtCore.QUrl.fromLocalFile(a['path']).toString()}' width='120'>")
-            else:
-                parts.append(f"<span title='{html.escape(a['path'])}'>{html.escape(dropping.chip_text(a))}</span>")
-        return "<br>" + " &nbsp; ".join(parts) if parts else ""
 
     def _render_attachments(self) -> None:
         while self.attach_lay.count() > 1:
@@ -97,11 +84,13 @@ class AttachmentsMixin:
             if not pix.isNull():
                 btn.setIcon(QtGui.QIcon(pix.scaled(32, 32, QtCore.Qt.KeepAspectRatio, QtCore.Qt.SmoothTransformation)))
                 btn.setIconSize(QtCore.QSize(32, 32))
-            btn.setText(dropping.chip_text(a) + " ✕")
-            btn.setToolTip(f"{a['path']}\n{dropping.chip_tip(a)}")
+            btn.setObjectName("chip")
+            btn.setText(dropping.chip_text(a) + "  ×")
+            btn.setToolTip(f"{a['path']}\n{dropping.chip_tip(a)}\nClick to remove")
             btn.clicked.connect(lambda _=False, idx=i: (self.attachments.pop(idx), self._render_attachments()))
             self.attach_lay.insertWidget(i, btn)
         self.attach_row.setVisible(bool(self.attachments))
+        self._update_send()
 
     def _insert_objects(self) -> None:
         lines = []

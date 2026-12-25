@@ -22,7 +22,6 @@ CAD_EXTS = {".step", ".stp", ".iges", ".igs", ".brep", ".brp", ".stl", ".obj", "
 MAX_IMAGE_BYTES = 5 * 1024 * 1024
 MAX_PDF_BYTES = 10 * 1024 * 1024
 MAX_TEXT_BYTES = 256 * 1024
-ICONS = {"image": "🖼", "pdf": "📄", "text": "📄", "cad": "📦", "file": "📎", "folder": "📁"}
 
 
 def classify(path: str) -> str:
@@ -94,7 +93,7 @@ def reference_lines(attachments: list[dict[str, Any]]) -> list[str]:
 
 def chip_text(att: dict[str, Any]) -> str:
     name = att["name"]
-    return f"{ICONS.get(att['kind'], '📎')} {name if len(name) <= 24 else name[:23] + '…'}"
+    return name if len(name) <= 24 else name[:23] + "…"
 
 
 def chip_tip(att: dict[str, Any]) -> str:
