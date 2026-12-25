@@ -6,6 +6,7 @@ imports: unit-tested.
 from __future__ import annotations
 
 import html
+import os
 import re
 from typing import Any
 
@@ -190,8 +191,6 @@ def files_in(text: str) -> list[str]:
 def fresh_files(candidates: list[str], since: float, skip: list[str]) -> list[str]:
     """The candidates that exist as files, were written at or after `since`, and are not in a skipped folder
     (temporary files, the bridge's own copies); each once."""
-    import os
-
     skip_dirs = [os.path.normcase(os.path.abspath(d)) + os.sep for d in skip if d]
     out: list[str] = []
     for c in candidates:
@@ -209,8 +208,6 @@ def fresh_files(candidates: list[str], since: float, skip: list[str]) -> list[st
 
 def files_table(paths: list[str], t: dict[str, str], browser: str) -> str:
     """New files of this answer: the name opens the file, the link on the right shows it in its folder."""
-    import os
-
     if not paths:
         return ""
     rows = []
@@ -264,7 +261,7 @@ def pictures(items: list[tuple[str, str]], width: int, t: dict[str, str], captio
 def file_url(path: str) -> str:
     from pathlib import Path
 
-    return html.escape(Path(path).as_uri(), quote=True)
+    return html.escape(Path(os.path.abspath(path)).as_uri(), quote=True)   # a path without a drive: Windows
 
 
 def check_table(report: dict[str, Any], t: dict[str, str]) -> str:

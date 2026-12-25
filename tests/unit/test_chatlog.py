@@ -162,3 +162,9 @@ def test_decorating_emoji_go_and_status_emoji_become_signs():
           "| Wall | ⚠️ thin |\n\nA sign with a 🦊 on it\n```\n🧩 = 1\n```")
     assert look.calm(md) == ("## Roofs\n- **Left** roof\n- **Size** ok\n\n| Part | Status |\n|---|---|\n"
                              "| Door | ✓ present |\n| Wall | ▲ thin |\n\nA sign with a 🦊 on it\n```\n🧩 = 1\n```")
+
+
+def test_a_picture_path_from_another_computer_does_not_stop_a_chat_from_being_saved():
+    log = chatlog.ChatLog()
+    log.add("user", text="hi", pictures=["photo.png", "C:\\Users\\me\\photo.png", "/home/me/photo.png"])
+    assert chatlog.loads(log.dumps(look.theme())).items == log.items
