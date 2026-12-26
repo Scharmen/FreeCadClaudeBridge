@@ -81,9 +81,9 @@ The user wants to know why the model looks the way it does, not only what you bu
 
 When the user gave a picture (attached in the chat, a file path, or one you used with `image_to_3d`), the model is only done when it matches it:
 
-1. Before building, describe what the picture shows part by part, including the small details, and model from that list.
+1. Before building, read it with `study_picture(path)`: overview, then a close-up of every tile with an important part (it brightens shadows and brings out edges), then save the details with `features=[...]`, each with whether it is raised or recessed and how you know. `references/pictures.md` says how to tell the two apart; what stays unclear is asked, not guessed. Model from that list.
 2. When the model is built, call `compare_to_picture(path, views=[...])` with each picture and the matching view: turn the camera to the picture's angle and use `current`, or use `front`/`left`/`top` for drawings. It shows the picture next to the model.
-3. Go through it part by part: silhouette and proportions, every feature and its position, counts, colors, surface. For a small detail (a lamp, a grille, a face) use `crop=[x0, y0, x1, y1]` (fractions of the picture) with `look_at=[the objects that are that detail]`: the crop is shown enlarged next to a close-up of the model. List every difference, fix it, and compare again. Stop when nothing is missing, then say what you checked.
+3. Go through it part by part: silhouette and proportions, every feature and its position, counts, colors, surface. For a small detail (a lamp, a grille, a face) use `crop=[x0, y0, x1, y1]` (fractions of the picture) with `look_at=[the objects that are that detail]`: the crop is shown enlarged next to a close-up of the model, with a detail view of both below and the saved features of that part. List every difference, fix it, and compare again. Stop when nothing is missing, then say what you checked.
 
 A picture in the chat without a file path: look at it, take screenshots from the same angle with `view` and compare them with the picture the same way.
 
@@ -91,7 +91,7 @@ A picture in the chat without a file path: look at it, take screenshots from the
 
 `image_to_3d(path, mode=...)` works locally on a picture file:
 
-- `show` first, to look at the picture yourself. For organic or detailed objects (figures, animals, ornaments) model from what you see, with the picture as a guide for proportions; add `reference` to place it as a scaled image plane (`plane="XZ"` for a front view) and build against it.
+- For organic or detailed objects (figures, animals, ornaments) model from what `study_picture` shows, with the picture as a guide for proportions; add `reference` to place it as a scaled image plane (`plane="XZ"` for a front view) and build against it.
 - `outline` for flat shapes with a clear silhouette (logos, signs, cut-outs, brackets): set `size_mm` and `depth_mm`; `revolve=true` turns a side silhouette of a round object (vase, chess piece, bottle) into a solid. Dark object on light background or a transparent background works best; use `invert` or `threshold` if the wrong side came out.
 - `relief` for coins, plaques, lithophanes and surface textures: a printable mesh, dark = high.
 - Combine: an outline as the base body plus your own detail modelling, or a relief on a plaque.

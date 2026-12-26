@@ -17,6 +17,7 @@ STEP_TEXTS = {
     "run_command": "Ran a FreeCAD command", "make_part": "Built a part", "sculpt": "Sculpted a figure",
     "view": "Looked at the model", "inspect_views": "Looked at the model",
     "compare_to_picture": "Compared with a picture", "image_to_3d": "Read a picture",
+    "study_picture": "Read a picture closely",
     "export": "Exported", "print_export": "Made the print files", "import": "Imported a file",
     "document": "Worked on the document", "selection": "Read the selection", "get_tree": "Read the model",
     "get_object": "Measured", "get_changes": "Read the changes", "get_console": "Read FreeCAD's messages",
@@ -33,6 +34,7 @@ STEP_TEXTS = {
 STEP_ICONS = {
     "run_python": "code", "run_headless": "code", "run_command": "code", "make_part": "print", "sculpt": "print",
     "view": "eye", "inspect_views": "eye", "compare_to_picture": "compare", "image_to_3d": "compare",
+    "study_picture": "eye",
     "export": "file", "print_export": "file", "import": "file", "document": "file", "get_tree": "eye",
     "get_object": "measure", "get_changes": "eye", "selection": "eye", "api_help": "book", "design_notes": "edit",
     "design_library": "book", "Skill": "book", "status": "check", "slice_check": "check", "flex_test": "check",

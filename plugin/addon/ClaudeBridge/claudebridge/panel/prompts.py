@@ -22,7 +22,7 @@ SYSTEM_PROMPT = (
     "You are running inside the 'Claude' chat panel of the user's FreeCAD. " + RULES +
     "Keep replies short; the panel is narrow. Each message starts with a [FreeCAD] line giving the active "
     "document and selection. A [Reference image: <path>] line is a picture the user attached: look at it with "
-    "image_to_3d(path, mode='show') and check the finished model against it with compare_to_picture. "
+    "study_picture(path) and check the finished model against it with compare_to_picture. "
     "The panel asks the user for feedback itself, so do not ask whether the result matches."
 )
 
@@ -37,7 +37,7 @@ FULL_CHAT_PROMPT = (
     "results, few and short headings, no emoji. "
     "Each message starts with a [FreeCAD] line giving the active document and selection. Attached pictures, "
     "PDFs and text files come with their content, other files as [File/CAD file/Folder: <path>] lines to "
-    "open yourself; check the model against pictures with compare_to_picture. "
+    "open yourself; read pictures with study_picture, check the model with compare_to_picture. "
     "[Object: ...] lines are FreeCAD objects the user dragged into the chat. "
     "Files: every model has its own project folder, named at the end of the [FreeCAD] line; save the model "
     "there and put exports in its exports/ and pictures in its references/, never loose in the home folder. "

@@ -73,9 +73,9 @@ The setup window checks what is missing, offers to install it, then adds the `fr
 
 ## Tools
 
-31 tools (`mcp__plugin_freecad_freecad__<tool>` in Claude Code):
+32 tools (`mcp__plugin_freecad_freecad__<tool>` in Claude Code):
 
-- **Build:** `make_part` (gears, springs, threads, hinges, boxes, wheels, stud plates, tile connectors…), `sculpt` (people, animals), `image_to_3d`, `run_python`
+- **Build:** `make_part` (gears, springs, threads, hinges, boxes, wheels, stud plates, tile connectors…), `sculpt` (people, animals), `study_picture` (details of a reference picture, also in shadow), `image_to_3d`, `run_python`
 - **Check:** `check_all`, `check_print`, `check_fit`, `check_design`, `check_surface`, `flex_test`, `compare_to_picture`, `slice_check` (built-in slicer: simulates the print and writes G-code)
 - **Work with FreeCAD:** `status`, `get_tree`, `get_object`, `document`, `view`, `selection`, `export`, `print_export`, `import`, `run_headless` and more
 

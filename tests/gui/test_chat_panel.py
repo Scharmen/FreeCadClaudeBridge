@@ -207,7 +207,8 @@ def test_a_running_chat_stays_with_its_model_when_another_one_is_in_front(panel)
     py(PANEL + "p.send('build a lamp')")
     assert wait_for("'On it again.' in p.transcript() and not p._working()")
     try:
-        other = py(PANEL + "d = App.newDocument('PanelOther')\n"          # in front before the panel can switch
+        other = py(PANEL + "p.ending = True\nd = App.newDocument('PanelOther')\n"     # in front, and the panel has
+                           "p.ending = False\n"             # not switched yet, though FreeCAD handled events meanwhile
                            "assert p.session.running()\np.send('/compact Keep: all', echo=False)\n"
                            "_result = common.doc_key(d)")
         time.sleep(1.5)

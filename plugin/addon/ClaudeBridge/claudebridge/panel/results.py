@@ -125,7 +125,7 @@ class ResultsMixin:
             return
         folder = os.path.join(paths.bridge_dir(), "history", "img", "seen")
         labels = sources.captions(name, inp, len(images), self.came_from)
-        width = 640 if sources.is_comparison(name) else 260
+        width = 640 if sources.is_wide(name, inp) else 260
         for label, (kind, data) in list(zip(labels, images, strict=True))[:sources.MAX_PICTURES]:
             path = sources.save_picture(folder, kind, data)
             if path is None or path in self.shown_pictures:

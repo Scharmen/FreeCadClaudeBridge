@@ -22,6 +22,7 @@ MAX_PICTURES = 4         # of one tool call in the chat (a PDF can bring many pa
 MAX_HITS = 6
 MAX_LINKS = 4
 COMPARES = ("compare_to_picture",)
+STUDY = "study_picture"
 _URL = re.compile(r"https?://[^\s\"'<>|)\\`]+", re.I)
 _PARTS = re.compile(r"https?://(?:[^/@?#\\\s]*@)?([^/:?#\\\s]+)(?::\d+)?([^?#\s]*)", re.I)     # host and path
 
@@ -57,8 +58,18 @@ def is_comparison(name: str) -> bool:
     return name in COMPARES
 
 
+def _close_up(name: str, inp: dict[str, Any]) -> bool:
+    return name == STUDY and bool(inp.get("tile") or inp.get("crop"))
+
+
+def is_wide(name: str, inp: dict[str, Any]) -> bool:
+    """Several pictures side by side: shown larger."""
+    return is_comparison(name) or _close_up(name, inp)
+
+
 def _picture_path(name: str, inp: dict[str, Any]) -> str:
-    return str(inp.get("path") or inp.get("file_path") or "") if name in (*COMPARES, "image_to_3d", "Read") else ""
+    shows = name in (*COMPARES, "image_to_3d", STUDY, "Read")
+    return str(inp.get("path") or inp.get("file_path") or "") if shows else ""
 
 
 def captions(name: str, inp: dict[str, Any], count: int, came_from: dict[str, str]) -> list[str]:
@@ -66,10 +77,13 @@ def captions(name: str, inp: dict[str, Any], count: int, came_from: dict[str, st
     if not path:
         return ["Claude looks at the model"] * count
     file = os.path.basename(path)
-    about = ["detail"] if inp.get("crop") else []
+    about = [str(inp["tile"])] if inp.get("tile") else ["detail"] if inp.get("crop") else []
     if file in came_from:
         about.append(f"from {host(came_from[file])}")
     file += f" ({', '.join(about)})" if about else ""
+    if _close_up(name, inp):
+        views = "picture, brightened, detail" + (", height guess" if inp.get("light") or inp.get("known") else "")
+        return [f"Claude reads the details of {file}: {views}"] * count
     if not is_comparison(name):
         return [f"Claude looks at {file}"] * count
     views = inp.get("views")
@@ -189,7 +203,7 @@ def doing(name: str, inp: dict[str, Any]) -> str:
     file = os.path.basename(path)
     if is_comparison(name) and file:
         return f"Comparing the model with {file}"
-    if file and (name == "image_to_3d" or file.lower().endswith((*TYPES.values(), ".jpeg"))):
+    if file and (name in ("image_to_3d", STUDY) or file.lower().endswith((*TYPES.values(), ".jpeg"))):
         return f"Looking at {file}"
     if name == "WebFetch" and _is_web(inp.get("url")):
         return f"Reading {host(inp['url'])}"

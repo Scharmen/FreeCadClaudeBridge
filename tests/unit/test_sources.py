@@ -45,6 +45,16 @@ def test_a_comparison_says_which_picture_which_view_and_where_the_picture_came_f
     assert labels == ["front view.jpg (detail, from www.audi.com) ↔ model, front",
                       "front view.jpg (detail, from www.audi.com) ↔ model, left"]
     assert sources.captions("Read", {"file_path": "/x/my.png"}, 1, came) == ["Claude looks at my.png"]
+    study = "study_picture"
+    assert sources.captions(study, {"path": "/x/my.png"}, 1, came) == ["Claude looks at my.png"]
+    assert sources.captions(study, {"path": "/x/my.png", "tile": "B2"}, 1, came) == [
+        "Claude reads the details of my.png (B2): picture, brightened, detail"]
+    assert "height guess" in sources.captions(study, {"path": "a.png", "crop": [0, 0, 1, 1], "light": "top"}, 1, {})[0]
+    assert "height guess" in sources.captions(study, {"path": "a.png", "tile": "A1", "known": {"shape": "raised"}}, 1,
+                                              {})[0]
+    assert sources.doing(study, {"path": "/x/my.png"}) == "Looking at my.png"
+    assert sources.is_wide(study, {"tile": "B2"}) and not sources.is_wide(study, {})
+    assert sources.is_wide("compare_to_picture", {}) and not sources.is_wide("view", {})
     assert sources.captions("inspect_views", {}, 1, {}) == ["Claude looks at the model"]
     assert sources.is_comparison("compare_to_picture") and not sources.is_comparison("view")
 

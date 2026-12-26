@@ -22,7 +22,7 @@ from mcp.server.mcpserver import Image, MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
 from mcp_types import ToolAnnotations
 
-from . import __version__, client, headless, imaging, installer, learning, library, platforms, settings
+from . import __version__, client, headless, imaging, installer, learning, library, picture_study, platforms, settings
 from . import notes as notes_mod
 from .client import NOT_RUNNING, BridgeError, call, fix_for
 
@@ -491,20 +491,20 @@ async def image_to_3d(path: str, mode: Literal["show", "outline", "relief", "ref
                       threshold: float | None = None, detail: float = 0.7, max_height_mm: float = 3.0,
                       base_mm: float = 1.0, resolution: int = 200, name: str | None = None,
                       doc: str | None = None, instance: int | None = None) -> list[Any]:
-    """A picture file into 3D, locally. show: return it to look at. outline: its
-    shapes (with holes) as a profile size_mm wide (fit=height), extruded depth_mm or revolved
-    around the vertical centre (revolve=true: vases, figures from a side silhouette); dark on light
-    or transparent works best. relief: brightness as height (dark = high, invert flips), base_mm
-    plus up to max_height_mm, a printable mesh. reference: an image plane size_mm wide to trace.
-    plane=XZ stands the result upright. One undo step."""
+    """A picture file into 3D. show: return it. outline: its shapes as a
+    profile size_mm wide (fit=height), extruded depth_mm or revolved (revolve=true: vases, from a side
+    silhouette). relief: brightness as height (dark = high, invert flips),
+    base_mm plus up to max_height_mm, a printable mesh. reference: an image plane to trace. plane=XZ
+    stands it upright."""
     def fail(e: Exception) -> ToolError:
         return ToolError(f"INVALID_ARGS: {e}")
 
     try:
         if mode == "show":
-            meta = {"path": path, "note": "look at the picture; then model it, or use mode outline/relief/reference"}
-            png = await anyio.to_thread.run_sync(imaging.preview_png, path)
-            return [_dump(meta), Image(data=png, format="png")]
+            meta = {"path": path, "note": "to model it, read its details with study_picture; or use mode "
+                                          "outline/relief/reference"}
+            jpeg = await anyio.to_thread.run_sync(picture_study.plain, path)
+            return [_dump(meta), Image(data=jpeg, format="jpeg")]
         label = name or {"outline": "ImageProfile", "relief": "ImageRelief", "reference": "ImageReference"}[mode]
         if mode == "outline":
             prof = await anyio.to_thread.run_sync(
@@ -542,20 +542,74 @@ async def image_to_3d(path: str, mode: Literal["show", "outline", "relief", "ref
 
 COMPARE_NOTE = ("Go through the picture part by part and compare: overall silhouette and proportions; every "
                 "feature, including small ones (edges, chamfers, holes, seams, buttons, text, ornaments, hair "
-                "strands, folds); counts of repeated elements; positions; colors and surface texture. List every "
-                "difference, fix it, then call compare_to_picture again. Done only when nothing is missing.")
+                "strands, folds); counts of repeated elements; positions; colors and surface texture. Tick off "
+                "`features`: is each one there, raised or recessed as listed? List every difference, fix it, mark "
+                "what matches with study_picture(features=[{name, built: true}]) and compare again. Done only when "
+                "nothing is missing.")
 
 
 def _crop(crop: list[Any] | None) -> list[float] | None:
     if crop is None:
         return None
     try:
-        box = [float(c) for c in crop]
-    except (TypeError, ValueError) as e:
-        raise ToolError("INVALID_ARGS: crop = [x0, y0, x1, y1], fractions of the picture") from e
-    if len(box) != 4 or not (0 <= box[0] < box[2] <= 1 and 0 <= box[1] < box[3] <= 1):
-        raise ToolError("INVALID_ARGS: crop = [x0, y0, x1, y1] as fractions 0..1, left to right and top to bottom")
-    return box
+        return picture_study.check_crop(crop)
+    except ValueError as e:
+        raise ToolError(f"INVALID_ARGS: {e}") from e
+
+
+STUDY_NOTE = ("Open the look_closer tiles and every tile with an important part (tile=...). Raised or recessed can "
+              "only be told when the side of the light is certain: known={crop, shape, what} takes it from a part "
+              "whose side you know because of what it is (what: badge, bolt head, seam, keyhole). No such part and no "
+              "cast shadow = the shapes stay unclear. Then save every detail with features=[...].")
+CLOSE_NOTE = ("The edge towards the light is bright on a raised shape and dark on a recessed one, so with the opposite "
+              "light every answer flips and the picture looks just as right. Confirm with a second sign: cast shadow, "
+              "what covers what, the outline, another picture. The height guess is wrong on painted colours, "
+              "reflections and gloss.")
+UNPROVEN = ("Is the light certain? Reading it from the shading of the shapes in question is circular: raised with "
+            "light from one side and recessed with light from the other look the same, and light from the top is only "
+            "a habit of the eye. Unless a cast shadow on another surface or a part you know by name shows the light, "
+            "answer unclear for all of them, and say what photo would settle it.")
+NO_LIGHT = "no light found from the known shape: evenly lit, or half in a shadow; take another one or a cast shadow"
+
+
+@mcp.tool(annotations=WRITE, structured_output=False)
+async def study_picture(path: str, tile: str | None = None, crop: list[float] | None = None,
+                        light: Literal["top-left", "top", "top-right", "left", "right", "bottom-left", "bottom",
+                                       "bottom-right"] | None = None,
+                        known: dict[str, Any] | None = None, features: list[Any] | None = None) -> list[Any]:
+    """Read a reference picture's details before modelling. Alone: tiles, quality, saved
+    features. tile="B2" or crop: that part enlarged, brightened, detail view; known={"crop",
+    "shape": raised|recessed, "what"} or light adds a height guess.
+    features=[{"name", "crop", "shape", "evidence"}] saves the list (references/pictures.md)."""
+    def work() -> list[Any]:
+        if features is not None:
+            return [_dump(picture_study.save_features(path, features))]
+        side, found = light, {}
+        if known is not None:
+            if not str(known.get("what") or "").strip():
+                raise ValueError('known needs "what": the part you recognise, whose side is certain because of what it '
+                                 "is (a badge is raised, a seam recessed); a shape you only judge by its shading "
+                                 "proves nothing")
+            side = picture_study.find_light(path, picture_study.check_crop(known.get("crop")), str(known.get("shape")))
+            found = {"light": side} if side else {"light": None, "hint": NO_LIGHT}
+        proof = {} if known is not None and side else {"light_unproven": UNPROVEN}
+        if tile is None and crop is None:
+            report, data = picture_study.overview(path)
+            saved = picture_study.load_features(path)
+            extra = {"features": saved} if saved else {}
+            return [_dump({**found, **report, **extra, **proof, "next": STUDY_NOTE}), Image(data=data, format="jpeg")]
+        box = picture_study.check_crop(crop) if crop is not None else picture_study.box_of(path, str(tile))
+        report, data = picture_study.close_up(path, box, side)
+        return [_dump({**found, **report, "check": CLOSE_NOTE, **proof}), Image(data=data, format="jpeg")]
+
+    if known is not None and not isinstance(known, dict):
+        raise ToolError('INVALID_ARGS: known = {"crop": [x0, y0, x1, y1], "shape": "raised" or "recessed"}')
+    if light is not None and light not in picture_study.LIGHTS:
+        raise ToolError(f"INVALID_ARGS: light is one of {', '.join(picture_study.LIGHTS)}")
+    try:
+        return await anyio.to_thread.run_sync(work)
+    except (imaging.ImageError, ValueError, OSError) as e:
+        raise ToolError(f"INVALID_ARGS: {e}") from e
 
 
 @mcp.tool(annotations=WRITE, structured_output=False)
@@ -563,22 +617,19 @@ async def compare_to_picture(path: str, views: list[Literal["current", "iso", "f
                                                             "left", "right"]] | None = None,
                              crop: list[float] | None = None, look_at: list[str] | None = None, zoom: float = 1.0,
                              instance: int | None = None) -> list[Any]:
-    """After modelling from a picture: the user's picture next to the model, one image per view;
-    "current" keeps the camera (turn it to the picture's angle first), other views fit the model; the
-    camera is put back. For a detail: crop = [x0, y0, x1, y1] (fractions of the picture, top left to
-    bottom right) enlarges that part of the picture, look_at = the objects of that detail frames
-    them (zoom > 1 closer). Compare part by part, fix the differences, compare once more."""
-    from PIL import Image as PILImage
-
+    """The user's picture next to the model, one image per view; "current" keeps the camera (turn
+    it to the picture's angle first), other views fit the model. For a detail: crop = [x0, y0, x1, y1]
+    (fractions of the picture) enlarges that part and adds a detail view of both; look_at = its objects,
+    zoom > 1 closer."""
     box = _crop(crop)
     try:
-        with PILImage.open(os.path.expanduser(path)) as im:
-            w_px, h_px = im.size
-    except (OSError, ValueError) as e:
-        raise ToolError(f"INVALID_ARGS: cannot read the picture {path}: {e}") from e
+        w_px, h_px = (await anyio.to_thread.run_sync(imaging._open, path)).size
+        known = await anyio.to_thread.run_sync(picture_study.features_in, path, box)
+    except (imaging.ImageError, OSError) as e:
+        raise ToolError(f"INVALID_ARGS: {e}") from e
     if box:
         w_px, h_px = max(1.0, (box[2] - box[0]) * w_px), max(1.0, (box[3] - box[1]) * h_px)
-    height = 480
+    height = 760 if box else 640
     width = max(200, min(1200, round(height * w_px / h_px)))
     out: list[Any] = []
     shown = []
@@ -594,13 +645,14 @@ async def compare_to_picture(path: str, views: list[Literal["current", "iso", "f
         image = res.pop("image_png_base64", None) if isinstance(res, dict) else None
         if not image:
             raise ToolError(f"NO_SCREENSHOT: FreeCAD returned no picture of the view ({_dump(res)[:300]})")
-        png = await anyio.to_thread.run_sync(
-            lambda image=image, v=v: imaging.side_by_side(path, base64.b64decode(image), f"Model ({v})", 480, box))
-        out.append(Image(data=png, format="png"))
+        sheet = await anyio.to_thread.run_sync(
+            lambda image=image, v=v: picture_study.pair(path, box, base64.b64decode(image), f"Model ({v})"))
+        out.append(Image(data=sheet, format="jpeg"))
         shown.append(v)
     if camera and (shown != ["current"] or look_at or zoom != 1.0):
         await _raw("view", {"action": "set_view", "camera": camera}, instance=instance)   # the user's camera back
-    return [_dump({"picture": path, "views": shown, "check": COMPARE_NOTE}), *out]
+    return [_dump({"picture": path, "views": shown, **({"features": known} if known else {}),
+                   "check": COMPARE_NOTE}), *out]
 
 
 NOTES_CODE = """
@@ -648,7 +700,7 @@ async def design_notes(action: Literal["add", "list"] = "add", topic: str = "",
     you build or substantially change a model.
     notes = [{"part", "decision" (with numbers), "reason", "source": request|picture|reference|
     printability|assumption|feedback}] or plain sentences "… because …"; mark guesses as
-    assumption. topic: this round, e.g. "Labrador, 8 cm, first version". list: all notes (read
+    assumption. topic: this round. list: all notes (read
     them before changing a model)."""
     section = ""
     if action == "add":

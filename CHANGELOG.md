@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- New tool `study_picture`: Claude reads the details of a reference picture before it models, also in shadow and bad light. It opens the picture tile by tile from the original pixels, enlarged, brightened and as a pure detail view, and hatches the places where the picture shows nothing, so that traces of compression are not taken for shapes. Until now Claude saw at most 1024 pixels of it, as it was.
+- Raised or recessed: from one shape that is known to be raised or recessed, such as a badge or a seam, the tool finds where the light comes from and shows a guess of heights. A detail counts as read only with two kinds of evidence; without anything that tells the light it stays unclear, and Claude looks for another picture or asks, instead of guessing.
+- The details of a picture are kept as a list and shown again in `compare_to_picture`, so none is forgotten, also after a long chat was shortened. The comparison is larger, and a detail comes with the detail view of picture and model.
+
 ## 1.27.0 – a chat list that shows what belongs where
 
 - Two plus buttons above the chat list. **New model** opens an empty file in front with its own chat; the model you had stays open. **New sub chat** opens another chat about the current model, listed under its main chat and starting with what that one knows. The plus in the title row is gone; a new conversation for the same model is in the menu (**…**).

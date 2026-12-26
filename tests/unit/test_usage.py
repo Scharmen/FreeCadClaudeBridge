@@ -107,6 +107,7 @@ def test_thinking_shows_the_turns_real_tokens_plus_the_running_estimate():
 def test_a_picture_line_asks_for_a_check_against_the_pictures():
     line = usage.picture_line(["/tmp/a.png", "/tmp/b b.jpg"])
     assert "/tmp/a.png" in line and "/tmp/b b.jpg" in line and "compare_to_picture" in line
+    assert "study_picture" in line and line.index("study_picture") < line.index("compare_to_picture")
     assert usage.picture_line([]) == ""
 
 
