@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased – a chat list that shows what belongs where
+## 1.27.0 – a chat list that shows what belongs where
 
 - Two plus buttons above the chat list. **New model** opens an empty file in front with its own chat; the model you had stays open. **New sub chat** opens another chat about the current model, listed under its main chat and starting with what that one knows. The plus in the title row is gone; a new conversation for the same model is in the menu (**…**).
 - The chat list is sorted into the current model, other open models and closed models. Models are headings with their chats below, sub chats hang on a line under their main chat and say whether they are about one part or the whole model. Titles use two lines. A click on a model folds or unfolds it; closed models start folded.
