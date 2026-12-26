@@ -174,7 +174,7 @@ class ChatPanel(ComposerMixin, SidebarMixin, ApprovalsMixin, AttachmentsMixin, U
         visible = _params().GetBool("SidebarVisible", True)
         self.side_btn.setChecked(visible)
         self.sidebar.setVisible(visible)
-        width = _params().GetInt("SidebarWidth", 180)
+        width = _params().GetInt("SidebarWidth", 240)
         self.splitter.setSizes([width, max(260, self.width() - width)])
         self._follow_theme()
         self._render_active()
@@ -232,7 +232,9 @@ class ChatPanel(ComposerMixin, SidebarMixin, ApprovalsMixin, AttachmentsMixin, U
         menu.addAction("Set API key…").triggered.connect(self.ask_api_key)
         menu.addAction("Remove stored API key").triggered.connect(self.clear_api_key)
         menu.addSeparator()
-        menu.addAction("New conversation").triggered.connect(self.new_conversation)
+        menu.addAction("New model").triggered.connect(lambda: self.new_model())
+        menu.addAction("New sub chat").triggered.connect(lambda: self.new_whole_sub())
+        menu.addAction("New conversation for this model").triggered.connect(self.new_conversation)
         menu.addAction("Rename conversation…").triggered.connect(self.rename_conversation)
         menu.addAction("Delete conversation…").triggered.connect(self.delete_conversation)
         menu.addAction("Open in Claude Desktop").triggered.connect(self.open_in_desktop)
@@ -454,13 +456,16 @@ class ChatPanel(ComposerMixin, SidebarMixin, ApprovalsMixin, AttachmentsMixin, U
         self._render_attachments()
         self.last_text = text
         self._note_pending_update()
-        self.current_key = _doc_key()
+        if not (self.session and self.session.running()):
+            self.current_key = _doc_key()      # a running session belongs to its model, whatever is in front now
         queued = self._working()
         session = self._ensure_session()
         if session is None:
             return
         if self.store.active(self.current_key) is None:
-            words = [ln for ln in text.splitlines() if ln.strip() and not ln.lstrip().startswith("[")]
+            waiting = getattr(self, "_after_compact", None)          # a sub chat is named after its own message
+            words = [ln for ln in (waiting[0] if waiting else text).splitlines()
+                     if ln.strip() and not ln.lstrip().startswith("[")]
             title = words[0] if words else (names[0] if names else text.splitlines()[0] if text else "Conversation")
             self.pending = {"title": title.strip()[:60], "cwd": session.cwd}
         if not queued:

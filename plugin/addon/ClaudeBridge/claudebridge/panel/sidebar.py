@@ -10,7 +10,7 @@ import FreeCAD as App
 import FreeCADGui as Gui
 from PySide import QtCore, QtGui, QtWidgets
 
-from . import chatlog, conversations, debuglog, look
+from . import chat_tree, chatlog, conversations, debuglog, look
 from .common import (
     _doc_key,
     _history_path,
@@ -20,7 +20,7 @@ from .common import (
     _when,
     doc_key,
 )
-from .widgets import DEPTH_ROLE, SUBTITLE_ROLE, _ConversationDelegate
+from .widgets import ROW_ROLE, SUBTITLE_ROLE, _ConversationDelegate
 
 
 class SidebarMixin:
@@ -31,17 +31,28 @@ class SidebarMixin:
         v = QtWidgets.QVBoxLayout(side)
         v.setContentsMargins(8, 8, 6, 6)
         top = QtWidgets.QHBoxLayout()
-        title = QtWidgets.QLabel("<b>Conversations</b>")
+        title = QtWidgets.QLabel("<b>Chats</b>")
         top.addWidget(title, 1)
         top.addWidget(self._icon_button("open", "Open the current conversation in the Claude Desktop app",
                                         lambda: self.open_in_desktop()))
         v.addLayout(top)
+        self.new_model_btn = self._side_button("New model", "Open an empty file and start a new model there, with "
+                                               "its own chat. The current model stays open.", self.new_model)
+        self.new_sub_btn = self._side_button("New sub chat", "Another chat about the current model, listed under its "
+                                             "main chat. It knows what the main chat knows.", self.new_whole_sub)
+        v.addWidget(self.new_model_btn)
+        v.addWidget(self.new_sub_btn)
+        self.folds: dict[str, bool] = {}               # models the user folded or unfolded in the list
+        self.list_shows: Any = None
         self.conv_list = QtWidgets.QListWidget()
+        self.conv_list.setResizeMode(QtWidgets.QListView.Adjust)          # titles wrap with the list's width
+        self.conv_list.setVerticalScrollMode(QtWidgets.QAbstractItemView.ScrollPerPixel)
         self.conv_list.setItemDelegate(_ConversationDelegate(self.conv_list))
         self.conv_list.setMouseTracking(True)
         self.conv_list.setFrameShape(QtWidgets.QFrame.NoFrame)
         self.conv_list.setObjectName("chatList")
         self.conv_list.setHorizontalScrollBarPolicy(QtCore.Qt.ScrollBarAlwaysOff)
+        self.conv_list.setVerticalScrollBarPolicy(QtCore.Qt.ScrollBarAlwaysOn)     # rows keep their width
         self.conv_list.setContextMenuPolicy(QtCore.Qt.CustomContextMenu)
         self.conv_list.customContextMenuRequested.connect(self._conversation_menu)
         self.conv_list.itemClicked.connect(self._on_conversation_item)
@@ -51,6 +62,16 @@ class SidebarMixin:
         v.addWidget(self.conv_list, 1)
         side.setMinimumWidth(130)
         return side
+
+    def _side_button(self, text: str, tip: str, clicked: Any) -> QtWidgets.QPushButton:
+        btn = QtWidgets.QPushButton(text)
+        btn.setObjectName("side")
+        btn.setProperty("labelled", True)
+        btn.setToolTip(tip)
+        btn.setCursor(QtCore.Qt.PointingHandCursor)
+        btn.clicked.connect(lambda: clicked())
+        self.icon_buttons.append((btn, "plus"))
+        return btn
 
     def _toggle_sidebar(self, visible: bool) -> None:
         self.sidebar.setVisible(visible)
@@ -79,82 +100,48 @@ class SidebarMixin:
             return os.path.expanduser("~")
 
     def refresh_conversations(self) -> None:
-        """Conversations grouped by project (FreeCAD document), the current one first. Within a project
-        the most recent activity is on top; opening one does not move it."""
+        """The list: the current model with its chats, other open models, closed ones (see chat_tree)."""
         self._update_title()
-        lst = self.conv_list
-        lst.blockSignals(True)
-        lst.clear()
-        active = self.store.active(self.current_key)
-        role = QtCore.Qt.UserRole
         doc = App.ActiveDocument
-        if doc is not None:
+        if doc is not None and doc_key(doc) == self.current_key:      # the model in front can be another one
             self.store.set_label(self.current_key, doc.Label)
         for d in App.listDocuments().values():
             self.doc_keys[d.Name] = doc_key(d)
-
-        def header(text: str) -> None:
-            it = QtWidgets.QListWidgetItem(text.upper())
-            it.setFlags(QtCore.Qt.ItemIsDropEnabled)
-            font = it.font()
-            font.setPointSizeF(max(7.0, font.pointSizeF() * 0.8))
-            font.setBold(True)
-            it.setFont(font)
-            it.setForeground(QtGui.QColor(self.colors["muted"]))
-            lst.addItem(it)
-
-        def entry(text: str, sub: str, data: tuple, tip: str, current: bool, nested: bool = False) -> None:
-            it = QtWidgets.QListWidgetItem(text)
-            it.setData(DEPTH_ROLE, 1 if nested else 0)
-            flags = QtCore.Qt.ItemIsEnabled | QtCore.Qt.ItemIsSelectable
-            if data[0] == "conv" and not nested:
-                flags |= QtCore.Qt.ItemIsDragEnabled             # reorder within its project
-            it.setFlags(flags)
-            it.setData(role, data)
-            it.setData(SUBTITLE_ROLE, sub)
-            it.setToolTip(tip)
-            lst.addItem(it)
-            if current:
-                lst.setCurrentItem(it)
-
-        for group in self.store.groups(self.current_key):
-            key, here = group["key"], group["key"] == self.current_key
-            closed = not here and not key.startswith("<") and self._doc_for_key(key) is None
-            header(group["label"] + ("  (closed)" if closed else ""))
-            pending_sub = self.store.pending_sub(key) if here and active is None else None
-            if here and active is None and not pending_sub:
-                entry("New conversation", "not started yet", ("pending", None), "Type a message to start it", True)
-            for c, depth in self.store.nested(key):
-                stamp = c.get("updated") or c.get("created", 0)
-                current = bool(here and active and c["id"] == active["id"])
-                if depth:
-                    part = c.get("part") or {}
-                    entry(c["title"], f"part {part.get('name', '?')} · {_when(stamp)}", ("conv", key, c["id"]),
-                          f"Sub chat for the part {part.get('label')} ({part.get('name')})\nIt changes only this "
-                          "part; the main chat above holds the full model.\nRight-click for more", current, True)
-                    continue
-                subs = sum(1 for s in group["items"] if s.get("parent") == c["id"]) + \
-                    sum(1 for p in self.store.pending_subs(key) if p["parent"] == c["id"])
-                when = _when(stamp) + (f" · {subs} sub chat{'s' if subs != 1 else ''}" if subs else "")
-                entry(c["title"], ("Pinned · " if c.get("pinned") else "") + when, ("conv", key, c["id"]),
-                      f"{c['title']}\nProject: {group['label']}\nSession {c['id']}\n"
-                      "Drag to reorder; right-click for more (also: a sub chat for one part)", current)
-                for p in self.store.pending_subs(key):
-                    if p["parent"] != c["id"]:
-                        continue
-                    shown = bool(pending_sub and pending_sub["parent"] == c["id"]
-                                 and pending_sub["part"].get("name") == p["part"].get("name"))
-                    entry(f"{p['part'].get('label')}", "not started yet · click to open",
-                          ("pendsub", key, p["part"].get("name"), c["id"]),
-                          f"Sub chat for the part {p['part'].get('label')}, not started yet: open it and type a "
-                          "message; it begins with the main chat's history.\nRight-click to remove it", shown, True)
+        opened = {doc_key(d) for d in App.listDocuments().values()}
         others = conversations.folder_sessions(self._doc_folder(), exclude=self.store.linked_ids())
-        if others:
-            header("In this folder")
-            for info in others:
-                entry(info["title"], f"{info['source'] or 'session'} · {_when(info['updated'])}", ("ext", info),
-                      f"{info['title']}\nStarted in: {info['source'] or '?'}\nClick to continue it here", False)
+        lst = self.conv_list
+        lst.blockSignals(True)
+        scrolled, shown = lst.verticalScrollBar().value(), None
+        lst.clear()
+        for row in chat_tree.rows(self.store, self.current_key, lambda key: key in opened,
+                                  lambda t: _when(t, short=True), self.folds, others):
+            it = QtWidgets.QListWidgetItem(row.text)
+            flags = QtCore.Qt.NoItemFlags if row.kind == "section" else QtCore.Qt.ItemIsEnabled
+            if row.kind in ("chat", "sub"):
+                flags |= QtCore.Qt.ItemIsSelectable
+            if row.kind == "chat" and row.data[0] == "conv":
+                flags |= QtCore.Qt.ItemIsDragEnabled             # reorder within its model
+            it.setFlags(flags)
+            it.setData(QtCore.Qt.UserRole, row.data or None)
+            it.setData(SUBTITLE_ROLE, row.sub)
+            it.setData(ROW_ROLE, (row.kind, row.current, row.folded, row.part, row.last))
+            it.setToolTip(row.tip)
+            lst.addItem(it)
+            if row.current and row.kind != "model":
+                shown = it
+        if shown is not None:
+            lst.setCurrentItem(shown)
+        lst.verticalScrollBar().setValue(scrolled)
+        here = (self.current_key, (self.store.active(self.current_key) or {}).get("id"))
+        if shown is not None and here != self.list_shows:
+            lst.scrollToItem(shown)
+        self.list_shows = here
         lst.blockSignals(False)
+
+    def _fold_model(self, key: str) -> None:
+        opened = key == self.current_key or self._doc_for_key(key) is not None
+        self.folds[key] = not self.folds.get(key, not opened)
+        self.refresh_conversations()
 
     def _doc_for_key(self, key: str) -> Any:
         for d in App.listDocuments().values():
@@ -190,7 +177,9 @@ class SidebarMixin:
         data = item.data(QtCore.Qt.UserRole)
         if not data:
             return
-        if data[0] == "conv":
+        if data[0] == "model":
+            self._fold_model(data[1])
+        elif data[0] == "conv":
             self._open_conversation(data[1], data[2])
         elif data[0] == "ext":
             self._open_external(data[1])
@@ -278,6 +267,14 @@ class SidebarMixin:
         item = self.conv_list.itemAt(pos)
         data = item.data(QtCore.Qt.UserRole) if item else None
         if not data or data[0] == "pending":
+            return
+        if data[0] == "model":
+            chat = self.store.active(data[1]) or next((c for c, depth in self.store.nested(data[1]) if not depth), None)
+            if data[1] != self.current_key and chat:
+                menu = QtWidgets.QMenu(self)
+                menu.addAction("Open this model").triggered.connect(
+                    lambda: self._open_conversation(data[1], chat["id"]))
+                menu.exec(self.conv_list.viewport().mapToGlobal(pos))
             return
         if data[0] == "pendsub":
             menu = QtWidgets.QMenu(self)
@@ -373,15 +370,27 @@ class SidebarMixin:
         self._note("New conversation.")
         self.refresh_conversations()
 
+    def new_model(self) -> None:
+        """An empty file for something new, in front, with its own chat; the current model stays open."""
+        if self._working():
+            self._note("Claude is still working on this model. Press Stop first, then start a new one.")
+            return
+        doc = App.ActiveDocument
+        if doc is None or doc.Objects or doc.FileName or self.store.items(doc_key(doc)):
+            doc = App.newDocument()
+        self._bring_up(doc)
+        self.switch_document()
+        self.view.clear()
+        self._note("New model, empty so far. Tell Claude what to build.")
+        self.input.setFocus()
+
     # ----- sub chats: one part of the model, opened only when asked for
 
     def _current_part(self) -> dict[str, str] | None:
         """The part the shown conversation works on (a sub chat, also one not started yet), else None."""
-        item = self.store.active(self.current_key)
-        if item:
-            return item.get("part")
-        pending = self.store.pending_sub(self.current_key)
-        return pending["part"] if pending else None
+        item = self.store.active(self.current_key) or self.store.pending_sub(self.current_key)
+        part = (item or {}).get("part")
+        return part if part and part.get("name") else None
 
     @staticmethod
     def _part_candidates(doc: Any) -> list[dict[str, str]]:
@@ -426,6 +435,10 @@ class SidebarMixin:
             return
         self._start_sub(part)
 
+    def new_whole_sub(self) -> None:
+        """Another chat about the current model, listed under its main chat."""
+        self._start_sub(conversations.WHOLE)
+
     def offer_sub_chats(self, parts: list[dict[str, str]]) -> None:
         """Claude offers sub chats (the user asked for them): listed under this chat and as buttons; nothing
         opens until the user clicks one."""
@@ -469,8 +482,11 @@ class SidebarMixin:
             pending = self.store.pending_sub(self.current_key) if active is None else None
             parent = (active or {}).get("parent") or (pending or {}).get("parent")
             main = self.store.find(self.current_key, parent) if parent else active
+            if main is None:                    # a new conversation without a message: the latest one before it
+                main = next((c for c, depth in self.store.nested(self.current_key) if not depth), None)
         if main is None:
-            self._note("A sub chat continues a main chat: start the main chat for this model first.")
+            self._note("A sub chat goes on from the main chat of this model, and that one is still empty. Send a "
+                       "first message here, then open the sub chat.")
             return
         if self._working():
             self._note("Wait until Claude is done, or press Stop, before opening a sub chat.")
@@ -479,9 +495,14 @@ class SidebarMixin:
         self._close_session()
         self.store.start_sub(self.current_key, main["id"], part)
         self.view.clear()
-        self._note(f"Sub chat for {part['label']}. It starts with everything the main chat \"{main['title']}\" "
-                   "knows, and Claude changes only this part. The main chat keeps the full model. Type a message "
-                   "to start it.")
+        if part.get("name"):
+            self._note(f"Sub chat for {part['label']}. It starts with everything the main chat \"{main['title']}\" "
+                       "knows, and Claude changes only this part. The main chat keeps the full model. Type a message "
+                       "to start it.")
+        else:
+            self._note(f"Sub chat about this model. It starts with everything the main chat \"{main['title']}\" "
+                       "knows and is listed under it. Type a message to start it.")
+        self.side_btn.setChecked(True)          # the list shows where it is
         self.refresh_conversations()
         self._focus_conversation()
 

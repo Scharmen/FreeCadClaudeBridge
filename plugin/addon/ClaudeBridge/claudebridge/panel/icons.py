@@ -36,6 +36,8 @@ STROKES = {       # on a 24 x 24 grid
     "warn": '<path d="M12 4l9 15.5H3z"/><path d="M12 10v4.5M12 17v.1"/>',
     "thought": '<path d="M9 18.5h6M10 21h4"/><path d="M8.8 15.5c-1.8-1.3-2.8-3-2.8-5a6 6 0 0 1 12 0c0 2-1 3.7-2.8 5z"/>',
     "tool": '<path d="M19.5 7.5a4.8 4.8 0 0 1-6.4 5.7l-5.8 5.8a1.9 1.9 0 0 1-2.7-2.7l5.8-5.8A4.8 4.8 0 0 1 16.1 4.1l-2.6 2.7 3 3z"/>',
+    "chat": '<path d="M5.5 5h13A1.5 1.5 0 0 1 20 6.5v9a1.5 1.5 0 0 1-1.5 1.5H11l-4.5 3.5V17h-1A1.5 1.5 0 0 1 4 15.5v-9'
+            'A1.5 1.5 0 0 1 5.5 5z"/>',
     "close": '<path d="M7 7l10 10M17 7L7 17"/>',
 }
 
@@ -75,5 +77,5 @@ def put(button: Any, name: str, color: str, size: int = 18) -> None:
     if available():
         button.setIcon(QtGui.QIcon(pixmap(name, color, size, max(2.0, button.devicePixelRatioF()))))
         button.setIconSize(QtCore.QSize(size, size))
-    else:
+    elif not button.property("labelled"):
         button.setText(FALLBACK[name])

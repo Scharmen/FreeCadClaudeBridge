@@ -19,6 +19,7 @@ from collections.abc import Iterator
 from typing import Any
 
 FILE = "conversations.json"
+WHOLE = {"name": "", "label": ""}            # the "part" of a sub chat about the whole model
 OLD_FILE = "sessions.json"  # one session per document, before 1.4
 SOURCES = {"sdk-cli": "FreeCAD panel", "cli": "terminal", "claude-desktop": "Claude Desktop",
            "claude-vscode": "VS Code", "sdk-py": "SDK", "sdk-ts": "SDK"}
@@ -157,8 +158,9 @@ def session_info(path: str) -> dict[str, Any]:
         if not _is_prompt(rec):
             continue
         info["turns"] += 1
-        if not info["title"]:
-            info["title"] = _prompt(rec["message"]["content"]).splitlines()[0][:60]
+        first = _prompt(rec["message"]["content"]).splitlines()[0]
+        if not info["title"] and not first.startswith("/compact "):
+            info["title"] = first[:60]
             info["source"] = SOURCES.get(rec.get("entrypoint", ""), rec.get("entrypoint", "") or "")
             info["cwd"] = rec.get("cwd", "")
     return info
@@ -226,6 +228,15 @@ class Store:
                 self.data = json.load(f)
         except (OSError, ValueError):
             self._migrate(os.path.join(str(bridge_dir), OLD_FILE))
+        self._name_again()
+
+    def _name_again(self) -> None:
+        """Older versions named a chat after the /compact request the panel had sent itself."""
+        items = [c for d in self.data.values() for c in d.get("items", [])]
+        names = {c["id"]: c["title"] for c in items if not str(c.get("title", "")).startswith("/compact ")}
+        for c in items:
+            if str(c.get("title", "")).startswith("/compact "):
+                c["title"] = names.get(c["id"], "Conversation")
 
     def _migrate(self, old: str) -> None:
         try:
@@ -268,7 +279,7 @@ class Store:
 
     def add(self, key: str, sid: str, title: str, cwd: str, parent: str | None = None,
             part: dict[str, str] | None = None) -> None:
-        """A conversation of a document; with `parent` and `part` a sub chat that works on one part."""
+        """A conversation of a document; with `parent` and `part` a sub chat that works on one part (or WHOLE)."""
         doc = self._doc(key)
         if not self.find(key, sid):
             item: dict[str, Any] = {"id": sid, "title": (part or {}).get("label") or title or "Conversation",
@@ -400,15 +411,15 @@ class Store:
         self._save()
 
     def label(self, key: str) -> str:
-        """The project's name: saved with the conversations, else derived from the document key."""
+        """The model's name: its file's, or for one that was never saved the label it had."""
+        if not key.startswith(("unsaved:", "<")):
+            return os.path.splitext(os.path.basename(key))[0] or key
         saved = (self.data.get(key) or {}).get("label")
         if saved:
             return saved
         if key.startswith("unsaved:"):
             return key[len("unsaved:"):]
-        if key.startswith("<"):
-            return "No document"
-        return os.path.splitext(os.path.basename(key))[0] or key
+        return "No document"
 
     def set_label(self, key: str, label: str) -> None:
         if label and (self.data.get(key) or {}).get("label") != label:

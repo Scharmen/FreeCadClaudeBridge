@@ -1,7 +1,12 @@
 # Changelog
 
-## Unreleased – quitting on a Mac without a crash
+## Unreleased – a chat list that shows what belongs where
 
+- Two plus buttons above the chat list. **New model** opens an empty file in front with its own chat; the model you had stays open. **New sub chat** opens another chat about the current model, listed under its main chat and starting with what that one knows. The plus in the title row is gone; a new conversation for the same model is in the menu (**…**).
+- The chat list is sorted into the current model, other open models and closed models. Models are headings with their chats below, sub chats hang on a line under their main chat and say whether they are about one part or the whole model. Titles use two lines. A click on a model folds or unfolds it; closed models start folded.
+- A chat is no longer listed under another model that happened to be in front when the panel compacted it, and is no longer named "/compact Keep: …". A model in the list has the name of its file; it could show the name of another model.
+- FreeCAD's status right after a finished call no longer says "busy" without the list of open models.
+- A new model without a name gets one from Claude when it is saved, instead of "Unnamed".
 - Installer with `--yes`: when FreeCAD or Claude Desktop is missing, it says so right away instead of opening the Claude sign-in first. Without anyone to sign in, it used to wait ten minutes.
 - Mac: FreeCAD no longer crashes when it is quit with Cmd+Q, the menu or the Dock while models with long chats are open. The chat was still switching conversations while FreeCAD ended. FreeCAD now also finishes its own clean-up on this way out.
 

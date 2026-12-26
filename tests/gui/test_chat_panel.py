@@ -197,6 +197,81 @@ p.send("make the rim finer")
     assert py(PANEL + "_result = p.store.active(p.current_key)['parent']") == LOST
 
 
+ROWS = ("from claudebridge.panel.widgets import ROW_ROLE\n"
+        "_result = [[p.conv_list.item(i).data(ROW_ROLE)[0], p.conv_list.item(i).text()] "
+        "for i in range(p.conv_list.count())]")
+
+
+def test_a_running_chat_stays_with_its_model_when_another_one_is_in_front(panel):
+    """The panel compacts a long chat by itself; that used to list the chat under the model in front as well."""
+    py(PANEL + "p.send('build a lamp')")
+    assert wait_for("'On it again.' in p.transcript() and not p._working()")
+    try:
+        other = py(PANEL + "d = App.newDocument('PanelOther')\n"          # in front before the panel can switch
+                           "assert p.session.running()\np.send('/compact Keep: all', echo=False)\n"
+                           "_result = common.doc_key(d)")
+        time.sleep(1.5)
+        assert py(PANEL + f"_result = [c['title'] for c in p.store.items({other!r})]") == []
+        titles = py(PANEL + f"_result = [c['title'] for c in p.store.items(common.doc_key(App.getDocument({DOC!r})))]")
+        assert titles == ["build a lamp"]
+    finally:
+        client.call("document", {"action": "close", "name": "PanelOther", "force": True})
+
+
+def test_the_list_folds_a_model_with_a_click(panel):
+    py(PANEL + f"p.store.add(p.current_key, {LOST!r}, 'Lamp', {str(panel.parent)!r})\np._render_active()")
+    assert ["chat", "Lamp"] in py(PANEL + ROWS)
+    click = ("p._on_conversation_item(next(p.conv_list.item(i) for i in range(p.conv_list.count()) "
+             "if p.conv_list.item(i).data(QtCore.Qt.UserRole) == ('model', p.current_key)))\n")
+    assert ["chat", "Lamp"] not in py(PANEL + click + ROWS)
+    assert ["chat", "Lamp"] in py(PANEL + click + ROWS)
+
+
+def test_plus_for_a_new_model_opens_an_empty_file_with_its_own_chat(panel):
+    py(PANEL + "p.send('build a lamp')")
+    assert wait_for("'On it again.' in p.transcript() and not p._working()")
+    before = py("_result = sorted(App.listDocuments())")
+    look = PANEL + ("_result = dict(doc=App.ActiveDocument.Name, gui=Gui.ActiveDocument.Document.Name, "
+                    "objects=len(App.ActiveDocument.Objects), text=p.transcript(), "
+                    "active=p.store.active(p.current_key), key=p.current_key == common._doc_key(), "
+                    "rows=[p.conv_list.item(i).text() for i in range(p.conv_list.count())], "
+                    "docs=sorted(App.listDocuments()))")
+    made = None
+    try:
+        py(PANEL + "later(p.new_model_btn.click)")
+        assert wait_for(f"App.ActiveDocument.Name != {DOC!r}")
+        time.sleep(0.5)
+        got = py(look)
+        made = got["doc"]
+        assert made not in before and got["gui"] == made and got["objects"] == 0
+        assert got["active"] is None and got["key"] and "build a lamp" not in got["text"]
+        assert "build a lamp" in got["rows"], "the other model's chat stays in the list"
+        assert "New conversation" in got["rows"]
+        py(PANEL + "later(p.new_model_btn.click)")
+        time.sleep(0.5)
+        assert py(look)["docs"] == got["docs"], "an empty new model is used, not piled up"
+    finally:
+        if made and made not in before:
+            client.call("document", {"action": "close", "name": made, "force": True})
+        client.call("document", {"action": "activate", "name": DOC})
+        time.sleep(0.3)
+
+
+def test_plus_for_a_sub_chat_lists_it_under_the_models_chat(panel):
+    py(PANEL + "later(p.new_sub_btn.click)")
+    assert wait_for("'first message' in p.transcript()"), "nothing to go on from yet"
+    py(PANEL + f"p.store.add(p.current_key, {LOST!r}, 'Lamp', {str(panel.parent)!r})\np._render_active()\n"
+               "later(p.new_sub_btn.click)")
+    assert wait_for("p.store.pending_sub(p.current_key)")
+    rows = py(PANEL + ROWS)
+    assert rows[rows.index(["chat", "Lamp"]) + 1] == ["sub", "New sub chat"]
+    py(PANEL + "p.send('which filament fits?')")
+    assert wait_for("'On it again.' in p.transcript() and not p._working()"), py(PANEL + "_result = p.transcript()")
+    item = py(PANEL + "_result = p.store.active(p.current_key)")
+    assert item["parent"] == LOST and item["title"] == "which filament fits?"
+    assert "change only this part" not in sent(panel)[0], "it may work on the whole model"
+
+
 def test_a_model_from_the_chat_list_comes_to_the_front(panel):
     client.call("document", {"action": "new", "name": "PanelOther"})
     try:

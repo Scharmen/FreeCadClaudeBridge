@@ -89,8 +89,6 @@ class ComposerMixin:
         self.version_label.linkActivated.connect(lambda _url: self.update_addon())
         self._show_version()
         head.addWidget(self.version_label)
-        self.new_btn = self._icon_button("plus", "New conversation", lambda: self.new_conversation())
-        head.addWidget(self.new_btn)
         self.print_btn = self._icon_button("print", "3D print: export the model for a 3D printer", self._print_export)
         head.addWidget(self.print_btn)
         self.files_btn = self._icon_button("folder", "Files of this model: exports, print files, pictures; newest "
@@ -281,7 +279,8 @@ class ComposerMixin:
     def _update_title(self) -> None:
         item = self.store.active(self.current_key)
         part = self._current_part()
-        text = (item or {}).get("title") or (part or {}).get("label") or "New conversation"
+        text = (item or {}).get("title") or (part or {}).get("label") or \
+            ("New sub chat" if self.store.pending_sub(self.current_key) else "New conversation")
         self.title_label.show_text(text)
 
     def _show_plan(self, text: str, limits: str, level: str) -> None:

@@ -102,6 +102,9 @@ def context(file: str, label: str, root: str, home: str = "") -> str:
     """For Claude's context line: where this model's files go."""
     folder = project_folder(file, label, root, home)
     rules = "exports/ for STL, 3MF, STEP; references/ for pictures"
+    if not file and re.fullmatch(r"Unnamed\d*", label or "Unnamed"):
+        return (f"Not saved yet and without a name: give the model a short, fitting name (doc.Label) and save it as "
+                f"{os.path.join(root, '<name>', '<name>.FCStd')}; {rules}")
     if not file:
         return f"Not saved yet: save it as {model_path(folder, label)}; {rules}"
     if os.path.dirname(file) != folder:

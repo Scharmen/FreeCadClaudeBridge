@@ -216,6 +216,21 @@ def test_a_sub_chat_belongs_to_a_part_and_follows_its_main_chat(tmp_path):
     assert again.find(key, "sub-3")["part"]["label"] == "Roof", "persisted"
 
 
+def test_a_sub_chat_can_be_about_the_whole_model(tmp_path):
+    store = conv.Store(tmp_path)
+    store.add("k", "main-1", "Lamp", "/h")
+    store.start_sub("k", "main-1", conv.WHOLE)
+    store.start_sub("k", "main-1", conv.WHOLE)
+    assert len(store.pending_subs("k")) == 1, "one that is not started yet is enough"
+    store.add("k", "sub-2", "Which filament?", "/h", **store.take_pending_sub("k"))
+    sub = store.find("k", "sub-2")
+    assert sub["parent"] == "main-1" and sub["title"] == "Which filament?", "named after its first message"
+    store.start_sub("k", "main-1", conv.WHOLE)
+    store.add("k", "sub-3", "Colours", "/h", **store.take_pending_sub("k"))
+    assert [(c["id"], d) for c, d in store.nested("k")][0] == ("main-1", 0)
+    assert {c["id"] for c, d in store.nested("k") if d == 1} == {"sub-2", "sub-3"}
+
+
 def test_a_sub_chat_whose_main_chat_is_gone_stands_alone(tmp_path):
     store = conv.Store(tmp_path)
     store.add("k", "main-1", "Main", "/h")

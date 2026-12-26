@@ -142,7 +142,6 @@ class Executor(QtCore.QObject):
             except Exception as e:  # bug in the bridge itself
                 resp = {"ok": False, "error": protocol.error(
                     protocol.INTERNAL, f"{type(e).__name__}: {e}", traceback.format_exc())}
-            fut.set_result(resp)
         finally:
             if guarded:
                 crashguard.mark_done(paths.bridge_dir(), os.getpid())
@@ -155,3 +154,5 @@ class Executor(QtCore.QObject):
             self.journal.claude_active = False
             self._busy.clear()
             self._slot.release()
+            if resp:                      # last: whoever gets the answer finds FreeCAD free again
+                fut.set_result(resp)

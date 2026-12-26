@@ -29,6 +29,9 @@ QToolButton#icon:hover, QToolButton#icon:checked, QToolButton#chip:hover {{ back
 QToolButton#icon::menu-indicator, QToolButton#chip::menu-indicator {{ image: none; width: 0; }}
 QToolButton#chip {{ border-radius: 11px; padding: 4px 9px; }}
 QToolButton#chip[warn="true"] {{ background: {t['accent']}; color: #1f1f1e; }}
+QPushButton#side {{ background: transparent; border: none; border-radius: 7px; margin: 0; min-width: 0;
+    min-height: 0; padding: 6px 7px; text-align: left; font-weight: normal; color: {t['text']}; }}
+QPushButton#side:hover {{ background: {t['hover']}; }}
 QPushButton#fold {{ text-align: left; padding: 2px 0; }}
 QPushButton#fold:hover {{ color: {t['text']}; }}
 QPushButton#pill, QPushButton#main {{ min-width: 0; min-height: 0; margin: 0; padding: 5px 12px;
@@ -43,6 +46,13 @@ QToolButton#send[idle="true"] {{ background: {t['line']}; }}
 QToolButton#latest {{ background: {t['card']}; border: 1px solid {t['line']}; border-radius: 15px; padding: 0; }}
 QListWidget#chatList {{ background: transparent; border: none; color: {t['text']}; outline: none; }}
 QPushButton:focus#pill, QPushButton:focus#main {{ border: 1px solid {t['link']}; }}
+QListWidget#chatList QScrollBar:vertical {{ background: transparent; width: 9px; margin: 0; border: none; }}
+QListWidget#chatList QScrollBar::handle:vertical {{ background: {t['line']}; border-radius: 4px; min-height: 30px;
+    margin: 1px; border: none; }}
+QListWidget#chatList QScrollBar::add-line:vertical, QListWidget#chatList QScrollBar::sub-line:vertical {{
+    height: 0; border: none; background: none; }}
+QListWidget#chatList QScrollBar::add-page:vertical, QListWidget#chatList QScrollBar::sub-page:vertical {{
+    background: transparent; }}
 QScrollArea#chatView QScrollBar:vertical {{ background: transparent; width: 9px; margin: 0; border: none; }}
 QScrollArea#chatView QScrollBar::handle:vertical {{ background: {t['line']}; border-radius: 4px; min-height: 30px;
     margin: 1px; border: none; }}

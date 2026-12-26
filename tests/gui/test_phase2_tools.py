@@ -250,6 +250,19 @@ def test_trace_hook_stops_infinite_loop_and_rolls_back():
     assert py("_result = [o.Name for o in doc.Objects]")["result"] == []
 
 
+def test_status_right_after_a_call_knows_the_documents():
+    """The answer used to go out before FreeCAD counted as free again: "busy", and no list of documents."""
+    code = "from claudebridge.bridge import audit\nimport time\n"
+    py(code + "audit._real = audit.record\n"
+              "audit.record = lambda *a, **k: (time.sleep(0.05), audit._real(*a, **k))[1]")     # a slow disk
+    try:
+        for _ in range(5):
+            call("task_dialog")
+            assert DOC in [d["name"] for d in call("status").get("documents", [])]
+    finally:
+        py(code + "audit.record = audit._real")
+
+
 def test_responses_stay_small():
     py("for i in range(400):\n    doc.addObject('Part::Box', f'B{i}')", timeout_s=60)
     text = json.dumps(call("get_tree", doc=DOC))

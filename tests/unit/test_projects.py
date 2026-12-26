@@ -43,5 +43,7 @@ def test_a_bare_file_name_lands_in_the_project_folder():
 def test_the_context_tells_claude_where_files_go():
     text = projects.context("", "Dollhouse", ROOT, HOME)
     assert J(ROOT, "Dollhouse", "Dollhouse.FCStd") in text and "exports/" in text
+    text = projects.context("", "Unnamed1", ROOT, HOME)
+    assert "Unnamed" not in text and "name" in text and ROOT in text, "two new models must not share a file"
     text = projects.context(J(HOME, "Labrador.FCStd"), "Labrador", ROOT, HOME)
     assert J(ROOT, "Labrador") in text and "loose" in text

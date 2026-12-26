@@ -32,7 +32,8 @@ FALLBACK_MODELS = [{"value": "default", "displayName": "Default"}, {"value": "op
                    {"value": "fable", "displayName": "Fable"}]
 
 
-LOCAL_COMMANDS = [("clear", "Start a new conversation"), ("new", "Start a new conversation"),
+LOCAL_COMMANDS = [("clear", "Start a new conversation for this model"),
+                  ("new", "Start a new conversation for this model"),
                   ("model", "Switch the model, e.g. /model opus"), ("effort", "Set the effort, e.g. /effort high"),
                   ("mode", "Permission mode: default, acceptEdits, plan, auto"),
                   ("desktop", "Open this conversation in the Claude Desktop app"),
@@ -44,8 +45,8 @@ def _params() -> Any:
     return App.ParamGet(PARAMS)
 
 
-def _when(stamp: float) -> str:
-    """Short time like the Desktop app's list: 14:05 today, Mon, or 03.11."""
+def _when(stamp: float, short: bool = False) -> str:
+    """Short time like the Desktop app's list: 14:05 today, Mon, or 03.11.2026 (short: no year if it is this one)."""
     if not stamp:
         return ""
     now, t = time.localtime(), time.localtime(stamp)
@@ -53,7 +54,7 @@ def _when(stamp: float) -> str:
         return time.strftime("%H:%M", t)
     if time.time() - stamp < 6 * 86400:
         return time.strftime("%a %H:%M", t)
-    return time.strftime("%d.%m.%Y", t)
+    return time.strftime("%d.%m." if short and t[0] == now[0] else "%d.%m.%Y", t)
 
 
 def _info_path() -> str:
