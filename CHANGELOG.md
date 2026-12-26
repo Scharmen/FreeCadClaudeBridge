@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.28.0 – details from reference pictures, also in shadow
 
 - New tool `study_picture`: Claude reads the details of a reference picture before it models, also in shadow and bad light. It opens the picture tile by tile from the original pixels, enlarged, brightened and as a pure detail view, and hatches the places where the picture shows nothing, so that traces of compression are not taken for shapes. Until now Claude saw at most 1024 pixels of it, as it was.
 - Raised or recessed: from one shape that is known to be raised or recessed, such as a badge or a seam, the tool finds where the light comes from and shows a guess of heights. A detail counts as read only with two kinds of evidence; without anything that tells the light it stays unclear, and Claude looks for another picture or asks, instead of guessing.
