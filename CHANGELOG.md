@@ -1,8 +1,9 @@
 # Changelog
 
-## Unreleased – the installer does not wait for a sign-in in vain
+## Unreleased – quitting on a Mac without a crash
 
 - Installer with `--yes`: when FreeCAD or Claude Desktop is missing, it says so right away instead of opening the Claude sign-in first. Without anyone to sign in, it used to wait ten minutes.
+- Mac: FreeCAD no longer crashes when it is quit with Cmd+Q, the menu or the Dock while models with long chats are open. The chat was still switching conversations while FreeCAD ended. FreeCAD now also finishes its own clean-up on this way out.
 
 ## 1.26.2 – the version is back in the title row
 

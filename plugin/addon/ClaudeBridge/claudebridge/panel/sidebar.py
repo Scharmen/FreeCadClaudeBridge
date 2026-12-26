@@ -617,7 +617,7 @@ class SidebarMixin:
         """Show the conversation of the now active document (deferred while Claude is working). A document
         Claude created during the turn takes the running conversation along instead of an empty chat."""
         key = _doc_key()
-        if key == self.current_key or self._working():
+        if self.ending or key == self.current_key or self._working():
             return
         doc = App.ActiveDocument
         carry = doc is not None and doc.Name in self.created_in_turn

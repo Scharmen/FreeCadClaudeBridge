@@ -58,6 +58,8 @@ def start() -> None:
     app = QtWidgets.QApplication.instance()
     if app and not _state.get("quit_hooked"):
         app.aboutToQuit.connect(stop)
+        # Cmd+Q on a Mac ends the process right inside FreeCAD's window closing: aboutToQuit never comes
+        QtCore.QObject.connect(Gui.getMainWindow(), QtCore.SIGNAL("mainWindowClosed()"), _window_closed)
         _state["quit_hooked"] = True
 
 
@@ -127,6 +129,22 @@ def _freecadcmd_info(home: str) -> dict[str, Any]:
         if os.path.isfile(path):
             return {"freecadcmd": path, "freecadcmd_cmd": [path]}
     return {"freecadcmd": None, "freecadcmd_cmd": None}
+
+
+def _window_closed() -> None:
+    """FreeCAD's window is closed for good and its documents with it; the process ends any moment."""
+    from .panel.dock import get_panel
+
+    stop()
+    panel = get_panel()
+    if panel is not None:
+        panel.end()
+    window = Gui.getMainWindow()
+    if sys.platform == "darwin" and window.property("QuitOnClosed") is not None:
+        # FreeCAD would now ask macOS to end the process on the spot: its own clean-up is skipped, and Python
+        # objects that are still there can crash it. Leaving the event loop ends FreeCAD the usual way.
+        window.setProperty("QuitOnClosed", None)
+        QtCore.QCoreApplication.exit(0)
 
 
 def stop() -> None:

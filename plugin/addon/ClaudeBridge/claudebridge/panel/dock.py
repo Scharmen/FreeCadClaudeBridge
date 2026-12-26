@@ -87,6 +87,7 @@ class ChatPanel(ComposerMixin, SidebarMixin, ApprovalsMixin, AttachmentsMixin, U
         self.pending: dict[str, str] = {}  # title and folder of a conversation until Claude names its session
         self.tool_rows: dict[str, tuple[str, float, Any]] = {}   # name, start, cursor at the end of its line
         self.turn_started = 0.0
+        self.ending = False                # FreeCAD is quitting: the chat stays as it is
         self.current_key = _doc_key()
         self.last_text = ""
         self.turn_results: list[str] = []
@@ -193,6 +194,20 @@ class ChatPanel(ComposerMixin, SidebarMixin, ApprovalsMixin, AttachmentsMixin, U
         self.plan_timer = QtCore.QTimer(self)            # a plan change shows within a minute
         self.plan_timer.timeout.connect(self._update_mode_label)
         self.plan_timer.start(60 * 1000)
+
+    def end(self) -> None:
+        """FreeCAD is quitting. Keep the chat, then leave nothing for Qt to deliver to the panel: on a Mac Qt
+        still delivers it while the process ends, when Python objects can no longer take it, and FreeCAD
+        crashed on quitting."""
+        if self.ending:
+            return
+        self.ending = True
+        _save_history(self._hist_key(), self.view.toHtml())
+        self._close_session()
+        for timer in self.findChildren(QtCore.QTimer):
+            timer.stop()
+        for obj in [self, *self.findChildren(QtCore.QObject)]:
+            QtCore.QCoreApplication.removePostedEvents(obj)
 
     # ----- settings -----
 
