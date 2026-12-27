@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.30.0 – clearer windows for settings and 3D print export
 
 - The settings are sorted into five areas (General, Chat, Saving, Learning, Advanced) listed at the left, in the look of the chat. Every setting has a short name and one line that says what it does; yes or no is a switch instead of the number 1 or 0. **Defaults for this area** resets only the area you see.
 - The 3D print export shows what most people need: the printer, what to make and where to save it. The printer's data can be edited under "Own printer" only, how the kit is assembled appears with the kit, moving parts are buttons to click on or off, and rare choices are under **More options**. Folder and **Create** stay in view at the bottom.
