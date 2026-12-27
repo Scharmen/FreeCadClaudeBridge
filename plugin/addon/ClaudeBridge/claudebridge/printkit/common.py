@@ -67,10 +67,14 @@ class Geo:
         return self._cached("box", lambda: self.shape.BoundBox)
 
     @property
+    def off(self) -> float:
+        """How far the triangles of `surface` may be off the real one, mm."""
+        return max(0.02, self.box.DiagonalLength / 4000)
+
+    @property
     def surface(self) -> Surface:
         def make() -> Surface:
-            size = self.box.DiagonalLength
-            pts, tris = self.shape.tessellate(max(0.02, size / 4000))
+            pts, tris = self.shape.tessellate(self.off)
             return Surface([(p.x, p.y, p.z) for p in pts], tris)
         return self._cached("surface", make)
 

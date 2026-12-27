@@ -7,6 +7,7 @@ import math
 from typing import Any
 
 import FreeCAD as App
+import MeshPart
 import Part
 
 from .common import TOUCH, Geo, Item, Piece, V, _bbox_near, _say
@@ -134,26 +135,61 @@ def _halves(p: Piece) -> tuple[Any, Any] | None:
             return one, two
     return None
 
-def _overhang(parts: list[Piece], up: Any) -> float:
-    """The share of the surface that hangs in the air when the parts print together with `up` up."""
-    data = []
-    for p in parts:
-        verts, tris = p._cached("coarse", lambda p=p: p.shape.tessellate(0.3)) if p.shape is not None else p.mesh.Topology
-        data.append((p, verts, tris))
-    low = min(v.dot(up) for _p, verts, _t in data for v in verts)
-    total = loose = 0.0
-    for p, verts, tris in data:
+def _triangles(p: Piece) -> list[tuple[Any, float, Any, Any, Any]]:
+    """(normal times twice the area, area, corners) of the coarse triangles.
+
+    Of a copy, because a shape that already has fine triangles would hand those out again, and with wide angles:
+    tessellate() makes thousands for a small part with fillets."""
+    def make() -> list[tuple[Any, float, Any, Any, Any]]:
+        mesh = p.mesh if p.shape is None else MeshPart.meshFromShape(
+            Shape=p.shape.copy(), LinearDeflection=0.3, AngularDeflection=0.5)
+        verts, tris = mesh.Topology
+        out = []
         for t in tris:
             a, b, c = (verts[i] for i in t)
             n = (b - a).cross(c - a)
-            area = n.Length / 2
-            total += area
-            if area < 1e-9 or n.dot(up) / (2 * area) >= -0.707 or min(q.dot(up) for q in (a, b, c)) - low < 0.3:
+            out.append((n, n.Length / 2, a, b, c))
+        return out
+    return p._cached("coarse", make)
+
+def _hanging(p: Piece, up: Any) -> tuple[float, list[tuple[int, float, float]]]:
+    """The lowest point along `up`, and the triangles that face down: (index, area, height of the lowest corner)."""
+    def make() -> tuple[float, list[tuple[int, float, float]]]:
+        rows = _triangles(p)
+        low = min(q.dot(up) for r in rows for q in r[2:])
+        return low, [(i, area, min(q.dot(up) for q in (a, b, c))) for i, (n, area, a, b, c) in enumerate(rows)
+                     if area >= 1e-9 and n.dot(up) / (2 * area) < -0.707]
+    return p._cached(f"hanging {tuple(up)}", make)
+
+def _held(p: Piece, other: Piece) -> dict[int, int]:
+    """Which of the four test points of a triangle lie on the other piece, as bits. Filled as it is asked for: it is
+    the same for every direction and every group the two are tried in."""
+    return p._cached(f"held by {other.id} {id(other.shape)}", dict)
+
+def _overhang(parts: list[Piece], up: Any) -> float:
+    """The share of the surface that hangs in the air when the parts print together with `up` up."""
+    low = min(_hanging(p, up)[0] for p in parts)
+    total = loose = 0.0
+    for p in parts:
+        rows = _triangles(p)
+        total += p._cached("coarse area", lambda rows=rows: sum(r[1] for r in rows))
+        others = [(o, _held(p, o)) for o in parts
+                  if o is not p and o.shape is not None and _bbox_near(p.box, o.box, 0.35)]
+        for index, area, height in _hanging(p, up)[1]:
+            if height - low < 0.3:
                 continue
-            mid = (a + b + c) * (1 / 3)
-            tests = [mid, *((mid + q) * 0.5 for q in (a, b, c))]
-            held = sum(any(o is not p and o.shape is not None and o.surface.near(tuple(q), 0.35) for o in parts) for q in tests)
-            loose += area * (1 - held / len(tests))
+            bits, tests = 0, None
+            for o, held in others:
+                if index not in held:
+                    if tests is None:
+                        a, b, c = rows[index][2:]
+                        mid = (a + b + c) * (1 / 3)
+                        tests = [tuple(q) for q in (mid, (mid + a) * 0.5, (mid + b) * 0.5, (mid + c) * 0.5)]
+                    held[index] = sum(1 << k for k, q in enumerate(tests) if o.surface.near(q, 0.35))
+                bits |= held[index]
+                if bits == 15:
+                    break
+            loose += area * (1 - bin(bits).count("1") / 4)
     return loose / total if total else 0.0
 
 def _thickness(p: Piece) -> float:

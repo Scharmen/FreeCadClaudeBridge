@@ -25,6 +25,7 @@ RIB = 0.6                     # mm: diameter of a crush rib on a peg
 CRUSH = 0.05                  # mm a rib is wider than its hole
 SEAT_SHARE = 0.25             # of a part's surface in contact, in two directions: its shape holds it
 SEAT_DEPTH = 0.6              # mm it has to sit in the host
+BATCH = 16                    # sockets cut into a host at once
 SEAT_FACES = 60               # a seat gets its gap only on parts simple enough to grow safely
 
 
@@ -533,11 +534,24 @@ def _taken(shape: Any, tool: Any) -> Any | None:
         return None
     return out
 
-def _apply_joints(pending: list[dict[str, Any]], lang: str) -> None:
+def _sockets(big: Piece, jobs: list[dict[str, Any]], tight: bool) -> list[dict[str, Any]]:
+    """Cut the sockets of all these joints at once. When that fails, each half is tried by itself, down to the one that
+    is to blame: the others are not cut one by one. Answers with the joints that cannot be cut."""
+    host = _taken(big.shape, [t for job in jobs for t in job["cuts"]])
+    if host is not None and (not tight or _watertight(host)):
+        big.shape = host
+        return []
+    if len(jobs) == 1:
+        return jobs
+    half = len(jobs) // 2
+    return _sockets(big, jobs[:half], tight) + _sockets(big, jobs[half:], tight)
+
+def _apply_joints(pending: list[dict[str, Any]], lang: str, sockets: bool = True) -> None:
     """Sockets and pockets out of the hosts, then pegs and feet onto the small pieces.
 
-    A host with many sockets is cut once with all of them, which is far quicker on a big part; only when that
-    fails are they cut one by one. A joint that cannot be cut is replaced by the next kind that can."""
+    A host with many sockets is cut with a batch of them at a time, which is far quicker on a big part. A joint
+    that cannot be cut is replaced by the next kind that can.
+    sockets=False leaves the hosts whole: for the plan, where only the sizes of the parts count."""
     failed: list[dict[str, Any]] = []
 
     def fail(job: dict[str, Any]) -> None:
@@ -564,24 +578,13 @@ def _apply_joints(pending: list[dict[str, Any]], lang: str) -> None:
 
     by_host: dict[int, list[dict[str, Any]]] = {}
     for job in pending:
-        if job["cuts"]:
+        if job["cuts"] and sockets:
             by_host.setdefault(id(job["big"]), []).append(job)
     for group in by_host.values():
-        big = group[0]["big"]
-        tools = [t for job in group for t in job["cuts"]]
-        host = _taken(big.shape, Part.makeCompound(tools)) if len(tools) > 1 else None
-        tight = _watertight(big.shape)                                 # then it has to stay so
-        if host is not None and (not tight or _watertight(host)):
-            big.shape = host
-            continue
-        for job in group:
-            host = big.shape
-            for tool in job["cuts"]:
-                host = _taken(host, tool) if host is not None else None
-            if host is None or (tight and not _watertight(host)):
+        tight = _watertight(group[0]["big"].shape)                     # then it has to stay so
+        for n in range(0, len(group), BATCH):
+            for job in _sockets(group[0]["big"], group[n:n + BATCH], tight):
                 fail(job)
-            else:
-                big.shape = host
     for job in pending:
         if job.get("failed") or not job["adds"]:
             continue

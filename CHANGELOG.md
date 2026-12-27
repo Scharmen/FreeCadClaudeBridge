@@ -8,6 +8,8 @@
 - The chat no longer looks frozen while Claude makes the print files: FreeCAD used to wait for them, up to several minutes in which no click worked. Now you can go on working, and Stop ends the export too.
 - A running export is always visible: a strip above the text field names it and shows the step, how far it is and how long it has been running, with **Cancel**. It shows exports started by Claude, by the 3D print window and by the export buttons, and the print check. When the print files are done, the strip offers their folder; if an export fails, it says why. The 3D print window shows the same steps.
 - While another step of Claude holds FreeCAD, the status line says that your clicks count once the step is done. Claude is told to split steps over 10 seconds, and hears about each one that took too long.
+- The print export is much faster on models with many parts. Five steps took most of the time: looking for parts that overlap (every pair went through the CAD kernel; now the triangles decide, and the kernel is asked only for close cases), taking the overlaps out of a big part (one cut instead of one per part), sockets that cannot be cut together (the batch is halved instead of cutting every socket by itself), searching for contacts, and checking overhangs again for every combination of parts. The preview of the kit no longer cuts the sockets into the big parts; the export does.
+- No slicer program, now enforced: the bridge never used one, but Claude in the chat could look for an installed slicer and start it on its own. The chat's shell and file tools, `run_python` and `run_headless` now refuse that, in every permission mode.
 
 ## 1.29.0 – continues when your Claude plan is reset
 

@@ -36,6 +36,8 @@ import json
 import re
 from typing import Any
 
+from ..bridge import slicers
+
 FREECAD_TOOL_PREFIX = "mcp__plugin_freecad_freecad__"
 MAX_CONTENT = 60000
 USED_UP = "usage_limit_reached"      # Claude Code's own mark for a used-up plan; a busy server never has it
@@ -378,7 +380,12 @@ def build_args(prompt: str, session_id: str | None = None, plugin_dir: str | Non
     tools += [t for t in extra_allowed or [] if t not in tools]
     if tools:
         args += ["--allowedTools", ",".join(tools)]
-    return args
+    return [*args, *no_slicer()]
+
+
+def no_slicer() -> list[str]:
+    """The shell and file tools of the chat never reach a slicer program, whatever the permission mode."""
+    return ["--settings", json.dumps({"permissions": {"deny": slicers.deny_rules()}})]
 
 
 def short_tool_name(name: str) -> str:
@@ -440,7 +447,7 @@ def session_args(session_id: str | None = None, plugin_dir: str | None = None, m
     tools = allowed_tools if allowed_tools is not None else [FREECAD_TOOL_PREFIX + "*"]
     if tools:
         args += ["--allowedTools", ",".join(tools)]
-    return args
+    return [*args, *no_slicer()]
 
 
 def user_message(text: str, images: list[tuple[str, bytes]] | None = None,

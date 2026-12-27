@@ -44,17 +44,38 @@ def _load(doc: Any, colors: dict[str, str]) -> list[Item]:
             items.append(Item(name, o.Label, color, shape=shape))
     return items
 
-def _clean_overlaps(items: list[Item], warn: list[str], lang: str) -> None:
+def _share_space(big: Item, small: Item) -> bool:
+    """The kernel takes seconds for each pair on a detailed part; it is asked only when the triangles cannot tell."""
+    known = big.surface.overlap(small.surface, big.off + small.off)
+    if known is not None:
+        return known
+    try:
+        return big.shape.common(small.shape).Volume > 1e-3
+    except Part.OCCError:
+        return False
+
+def _cut_all(big: Item, tools: list[Item]) -> Any | None:
+    """The big part without all the small ones, or None when the kernel fails or too little is left."""
+    try:
+        cut = big.shape.cut([t.shape for t in tools])
+    except Part.OCCError:
+        return None
+    return cut if cut.isValid() and cut.Solids and cut.Volume >= CUT_KEEPS * big.volume else None
+
+def _clean_overlaps(items: list[Item], warn: list[str], lang: str, at: Any) -> None:
     """The smaller part keeps the space two parts share, so a slicer has one answer for each point."""
     solids = sorted((it for it in items if it.shape is not None), key=lambda it: it.volume)
     for i, big in enumerate(solids):
-        for small in solids[:i]:
-            if not _bbox_near(big.box, small.box, 0.0):
+        at("clean", i, len(solids))
+        shared = [small for small in solids[:i] if _bbox_near(big.box, small.box, 0.0) and _share_space(big, small)]
+        # one cut with all of them: each single cut works through the whole big part again
+        if len(shared) > 1:
+            cut = _cut_all(big, shared)
+            if cut is not None:
+                big.shape = cut
                 continue
+        for small in shared:
             try:
-                shared = big.shape.common(small.shape).Volume
-                if shared <= 1e-3:
-                    continue
                 cut = big.shape.cut(small.shape)
                 if cut.isValid() and cut.Solids and cut.Volume >= CUT_KEEPS * big.volume:
                     big.shape = cut
@@ -94,8 +115,7 @@ def run(path: str, options: dict[str, Any], out_dir: str) -> dict[str, Any]:
         if not items:
             raise ValueError("nothing to print")
         _step(f"{len(items)} objects")
-        at("clean")
-        _clean_overlaps(items, warn, lang)
+        _clean_overlaps(items, warn, lang, at)
         _step("overlaps cleaned")
         if options.get("whole", True) and not plan_only:
             at("whole")
@@ -116,6 +136,7 @@ def _contacts(pieces: list[Piece]) -> set[frozenset[str]]:
     return {frozenset((a.id, b.id)) for i, a in enumerate(pieces) for b in pieces[i + 1:]
             if a.rotor is b.rotor and _touching(a, b)}
 
+PLAN_FACES = 60      # the plan drills only parts this simple
 UPS = (V(0, 0, 1), V(0, 0, -1), V(0, 1, 0), V(0, -1, 0), V(1, 0, 0), V(-1, 0, 0))
 
 def _group(pieces: list[Piece], touching: set[frozenset[str]], slots: int, bed: list[float],
@@ -267,8 +288,9 @@ def _split(items: list[Item], options: dict[str, Any], report: dict[str, Any], l
             joints.append(_take(near_by, lengths, pending) if near_by else _loose(uid, unit, lang))
     _step(f"{len(joints)} joints")
     at("cut")
-    _apply_cuts(pieces, warn, lang)
-    _apply_joints(pending, lang)
+    # the plan names the joints and the sizes with their pegs; cutting sockets into a big host is left to the export
+    _apply_cuts([p for p in pieces if not plan_only or p.shape is None or len(p.shape.Faces) <= PLAN_FACES], warn, lang)
+    _apply_joints(pending, lang, sockets=not plan_only)
     _drop_dust(pieces)
     _step("joints cut")
     report["joints"] = joints

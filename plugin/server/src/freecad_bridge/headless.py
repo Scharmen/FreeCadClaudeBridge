@@ -13,7 +13,7 @@ from typing import Any
 
 import anyio
 
-from . import memguard, platforms, settings, stages
+from . import memguard, platforms, settings, slicers, stages
 from .client import list_instances
 
 MARKER = re.compile(r"FCB_(STATUS|RESULT|STAGE)=")
@@ -121,6 +121,9 @@ def parse_output(stdout: str) -> dict[str, Any]:
 
 
 async def run_headless(script: str, timeout_s: float | None = None) -> dict[str, Any]:
+    refused = slicers.refused(script)
+    if refused:
+        raise RuntimeError(refused)
     if timeout_s is None:
         timeout_s = float(settings.load(platforms.bridge_dir())["headless.timeout_s"])
     cmd = find_freecadcmd()

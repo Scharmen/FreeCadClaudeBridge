@@ -13,7 +13,8 @@ RULES = (
     "make_part, car and boat bodies from faired_body; details are what the user judges, so list every feature "
     "before building. "
     "Check with numbers: write a spec from the request, call check_all after building and once more after the "
-    "fixes; what did not change needs no new look, and a picture you took stays valid until the model changes. "
+    "fixes; a picture you took stays valid until the model changes. "
+    "Never use a slicer program. "
     "Before building say in a few lines what you will make and why; afterwards record the decisions with "
     "design_notes. "
 )

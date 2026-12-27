@@ -213,9 +213,9 @@ def run_python(args: dict[str, Any], ex: Any) -> dict[str, Any]:
     code = args.get("code")
     if not isinstance(code, str) or not code.strip():
         raise OpError(protocol.INVALID_ARGS, "code is empty")
-    from . import guards, hints
+    from . import guards, hints, slicers
 
-    refused = hints.unstoppable(code)
+    refused = hints.unstoppable(code) or slicers.refused(code)
     if refused:
         raise OpError(protocol.INVALID_ARGS, refused)
     doc = _doc(args.get("doc"), required=False)

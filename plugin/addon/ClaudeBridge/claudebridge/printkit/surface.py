@@ -1,16 +1,19 @@
 """Point queries on a triangle mesh in pure Python, for parts with thousands of faces.
 
 The kernel's isInside and distToShape cost seconds per call on such a part, and the export asks thousands of times.
-A grid over XY finds the few triangles that matter.
+Grids find the few triangles that matter: columns over XY for rays, small cubes for distances.
 """
 
 from __future__ import annotations
 
 import math
-from collections.abc import Sequence
+from collections.abc import Iterator, Sequence
 
 Vec = Sequence[float]
 GRID = 64
+FINEST = 256
+CUBE_MM = 0.5                      # smaller cubes cost more to walk through than they save
+DEEP = 0.03                        # mm a corner has to lie inside another body to count as an overlap
 JITTER = (1.3711e-5, 2.1173e-5)    # keeps a ray from running exactly along an edge
 
 
@@ -53,56 +56,129 @@ class Surface:
     def __init__(self, verts: Sequence[Vec], tris: Sequence[Sequence[int]]) -> None:
         self.verts = [(float(v[0]), float(v[1]), float(v[2])) for v in verts]
         self.tris = [(int(t[0]), int(t[1]), int(t[2])) for t in tris]
-        xs, ys = [v[0] for v in self.verts], [v[1] for v in self.verts]
-        self.x0, self.y0 = min(xs), min(ys)
+        xs, ys, zs = ([v[k] for v in self.verts] for k in range(3))
+        self.box = ((min(xs), min(ys), min(zs)), (max(xs), max(ys), max(zs)))
+        self.x0, self.y0 = self.box[0][0], self.box[0][1]
         span = max(max(xs) - self.x0, max(ys) - self.y0, 1e-9)
-        self.cell = span / GRID
-        self.grid: dict[tuple[int, int], list[int]] = {}
-        for index, (a, b, c) in enumerate(self.tris):
-            va, vb, vc = self.verts[a], self.verts[b], self.verts[c]
-            i0, i1 = self._ix(min(va[0], vb[0], vc[0])), self._ix(max(va[0], vb[0], vc[0]))
-            j0, j1 = self._iy(min(va[1], vb[1], vc[1])), self._iy(max(va[1], vb[1], vc[1]))
-            for i in range(i0, i1 + 1):
-                for j in range(j0, j1 + 1):
-                    self.grid.setdefault((i, j), []).append(index)
+        self.cell = span / min(FINEST, max(GRID, int(math.sqrt(len(self.tris) / 2))))
+        self.cube = max(span / GRID, (max(zs) - min(zs)) / GRID, CUBE_MM)
+        self._columns: dict[tuple[int, int], list[tuple[float, Vec, Vec, Vec, float]]] = {}
+        self._cubes: dict[tuple[int, int, int], list[int]] = {}
 
     def _ix(self, x: float) -> int:
-        return int(math.floor((x - self.x0) / self.cell))
+        return math.floor((x - self.x0) / self.cell)
 
     def _iy(self, y: float) -> int:
-        return int(math.floor((y - self.y0) / self.cell))
+        return math.floor((y - self.y0) / self.cell)
+
+    def _column(self, x: float, y: float) -> list[tuple[float, Vec, Vec, Vec, float]]:
+        """The triangles a vertical line can cross there, each with its highest z. Upright ones are never crossed."""
+        if not self._columns:
+            for t in self.tris:
+                a, b, c = (self.verts[n] for n in t)
+                den = (b[1] - c[1]) * (a[0] - c[0]) + (c[0] - b[0]) * (a[1] - c[1])
+                if abs(den) < 1e-18:
+                    continue
+                row = (max(a[2], b[2], c[2]), a, b, c, den)
+                for i in range(self._ix(min(a[0], b[0], c[0])), self._ix(max(a[0], b[0], c[0])) + 1):
+                    for j in range(self._iy(min(a[1], b[1], c[1])), self._iy(max(a[1], b[1], c[1])) + 1):
+                        self._columns.setdefault((i, j), []).append(row)
+            self._columns.setdefault((-1, -1), [])                 # made, even when every triangle stands upright
+        return self._columns.get((self._ix(x), self._iy(y)), [])
 
     def near(self, p: Vec, tol: float) -> bool:
         """Is the point within `tol` of the surface?"""
+        lo, hi = self.box
+        if not (lo[0] - tol <= p[0] <= hi[0] + tol and lo[1] - tol <= p[1] <= hi[1] + tol
+                and lo[2] - tol <= p[2] <= hi[2] + tol):
+            return False
         seen: set[int] = set()
-        for i in range(self._ix(p[0] - tol), self._ix(p[0] + tol) + 1):
-            for j in range(self._iy(p[1] - tol), self._iy(p[1] + tol) + 1):
-                for index in self.grid.get((i, j), ()):
-                    if index in seen:
-                        continue
-                    seen.add(index)
-                    a, b, c = self.tris[index]
-                    q = _closest_on_triangle(p, self.verts[a], self.verts[b], self.verts[c])
-                    if (q[0] - p[0]) ** 2 + (q[1] - p[1]) ** 2 + (q[2] - p[2]) ** 2 <= tol * tol:
-                        return True
+        for cube in self._around([p[k] - tol for k in range(3)], [p[k] + tol for k in range(3)]):
+            for index in cube:
+                if index in seen:
+                    continue
+                seen.add(index)
+                a, b, c = self.tris[index]
+                q = _closest_on_triangle(p, self.verts[a], self.verts[b], self.verts[c])
+                if (q[0] - p[0]) ** 2 + (q[1] - p[1]) ** 2 + (q[2] - p[2]) ** 2 <= tol * tol:
+                    return True
         return False
+
+    def _reach(self, index: int) -> tuple[list[float], list[float]]:
+        """The box around one triangle."""
+        a, b, c = (self.verts[n] for n in self.tris[index])
+        return [min(a[k], b[k], c[k]) for k in range(3)], [max(a[k], b[k], c[k]) for k in range(3)]
+
+    def _around(self, lo: Vec, hi: Vec) -> Iterator[list[int]]:
+        """The triangles in the cubes between two corners. The cubes are made when first asked for."""
+        cell = self.cube
+        if not self._cubes:
+            for index in range(len(self.tris)):
+                a, b = self._reach(index)
+                for i in range(math.floor(a[0] / cell), math.floor(b[0] / cell) + 1):
+                    for j in range(math.floor(a[1] / cell), math.floor(b[1] / cell) + 1):
+                        for k in range(math.floor(a[2] / cell), math.floor(b[2] / cell) + 1):
+                            self._cubes.setdefault((i, j, k), []).append(index)
+        # nothing lies outside the box of the part, so the search does not go there
+        first = [math.floor(max(lo[n], self.box[0][n]) / cell) for n in range(3)]
+        last = [math.floor(min(hi[n], self.box[1][n]) / cell) for n in range(3)]
+        for i in range(first[0], last[0] + 1):
+            for j in range(first[1], last[1] + 1):
+                for k in range(first[2], last[2] + 1):
+                    cube = self._cubes.get((i, j, k))
+                    if cube:
+                        yield cube
+
+    def apart(self, other: Surface, gap: float) -> bool:
+        """True only when the two surfaces surely keep more than `gap` between them (compares the boxes of the
+        triangles, so it may say False for surfaces that are close but do not touch)."""
+        few, many = (self, other) if len(self.tris) <= len(other.tris) else (other, self)
+        lo, hi = many.box
+        for index in range(len(few.tris)):
+            a, b = few._reach(index)
+            a, b = [v - gap for v in a], [v + gap for v in b]
+            if any(a[k] > hi[k] or b[k] < lo[k] for k in range(3)):
+                continue
+            a, b = [max(a[k], lo[k]) for k in range(3)], [min(b[k], hi[k]) for k in range(3)]
+            for cube in many._around(a, b):
+                for n in cube:
+                    c, d = many._reach(n)
+                    if all(a[k] <= d[k] and c[k] <= b[k] for k in range(3)):
+                        return False
+        return True
+
+    def overlap(self, other: Surface, gap: float) -> bool | None:
+        """Do the two bodies share space? None: too close to tell from the triangles (they touch, or cross without
+        a corner inside); `gap` is how far the triangles may be off the real surface."""
+        if self.apart(other, gap):
+            return self._holds(other) or other._holds(self)
+        for a, b in ((self, other), (other, self)):
+            lo, hi = b.box
+            inner = [p for p in a.verts if all(lo[k] < p[k] < hi[k] for k in range(3))]
+            for p in inner[::max(1, len(inner) // 200)]:
+                if b.inside(p) and not b.near(p, gap + DEEP):
+                    return True
+        return None
+
+    def _holds(self, other: Surface) -> bool:
+        """The other one, which does not touch this surface, lies inside: three rays vote."""
+        verts = other.verts
+        return sum(self.inside(verts[n * (len(verts) - 1) // 2]) for n in range(3)) >= 2
 
     def inside(self, p: Vec) -> bool:
         """Is the point inside the closed mesh? Counts the crossings of a ray going up."""
-        x, y = p[0] + JITTER[0], p[1] + JITTER[1]
+        lo, hi = self.box
+        x, y, z = p[0] + JITTER[0], p[1] + JITTER[1], p[2]
+        if not (lo[0] <= x <= hi[0] and lo[1] <= y <= hi[1] and lo[2] <= z <= hi[2]):
+            return False
         crossings = 0
-        for index in self.grid.get((self._ix(x), self._iy(y)), ()):
-            a, b, c = self.tris[index]
-            va, vb, vc = self.verts[a], self.verts[b], self.verts[c]
-            den = (vb[1] - vc[1]) * (va[0] - vc[0]) + (vc[0] - vb[0]) * (va[1] - vc[1])
-            if abs(den) < 1e-18:
+        for top, a, b, c, den in self._column(x, y):
+            if top <= z:
                 continue
-            u = ((vb[1] - vc[1]) * (x - vc[0]) + (vc[0] - vb[0]) * (y - vc[1])) / den
-            v = ((vc[1] - va[1]) * (x - vc[0]) + (va[0] - vc[0]) * (y - vc[1])) / den
+            u = ((b[1] - c[1]) * (x - c[0]) + (c[0] - b[0]) * (y - c[1])) / den
+            v = ((c[1] - a[1]) * (x - c[0]) + (a[0] - c[0]) * (y - c[1])) / den
             w = 1 - u - v
-            if u < 0 or v < 0 or w < 0:
-                continue
-            if u * va[2] + v * vb[2] + w * vc[2] > p[2]:
+            if u >= 0 and v >= 0 and w >= 0 and u * a[2] + v * b[2] + w * c[2] > z:
                 crossings += 1
         return crossings % 2 == 1
 

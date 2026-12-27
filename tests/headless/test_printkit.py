@@ -481,3 +481,62 @@ def test_merging_shades_brings_a_model_within_the_slots_when_the_user_asks(cmd, 
     assert apart["kit"]["colours"] == 4 and len(main(apart)) < 4 and "merged_colours" not in apart["kit"]
     assert merged["kit"]["colours"] == 2 and main(merged) >= {"Body", "Roof", "Stripe"}, merged["kit"]
     assert len(merged["kit"]["merged_colours"]) == 2 and all(m["from"] != m["to"] for m in merged["kit"]["merged_colours"])
+
+
+OVERLAPS = """
+d = App.openDocument(WORK + "/car.FCStd")
+for name, shape in (("Bar", Part.makeBox(4, 60, 4, V(50, -30, 20))),            # straight through, no corner inside
+                    ("Knob", Part.makeSphere(3, V(10, 0, 35))),                 # half in the body
+                    ("Core", Part.makeBox(6, 6, 6, V(80, -3, 15))),             # wholly inside
+                    ("Shelf", Part.makeBox(10, 10, 4, V(-10, 0, 12)))):         # only touches
+    d.addObject("Part::Feature", name).Shape = shape
+    COLORS[name] = "#ff8800"
+"""
+
+
+def test_overlaps_of_every_kind_are_taken_out_of_the_bigger_part(cmd, tmp_path):
+    code = (f"import sys\nsys.path.insert(0, {str(ADDON)!r})\nWORK = {str(tmp_path)!r}\n" + MODEL + OVERLAPS
+            + "from claudebridge.printkit import engine\n"
+            "d = App.openDocument(WORK + '/car.FCStd')\n"
+            "items = engine._load(d, COLORS)\n"
+            "asked = []\nreal = engine._cut_all\n"
+            "engine._cut_all = lambda big, tools: asked.append((big.name, sorted(t.name for t in tools))) or real(big, tools)\n"
+            "before = {i.name: i.shape.Volume for i in items}\n"
+            "engine._clean_overlaps(items, [], 'en', lambda *a: None)\n"
+            "worst = max(a.shape.common(b.shape).Volume for n, a in enumerate(items) for b in items[n + 1:])\n"
+            "_result = {'worst': worst, 'asked': asked, 'body': before['Body'] - next(i.shape.Volume for i in items if i.name == 'Body')}\n")
+    r = score.run_freecad(code, cmd)
+    assert r["worst"] < 1e-3, r
+    assert r["asked"] == [["Body", ["Bar", "Core", "Knob"]]], "one cut with all that overlap, and none for what only touches"
+    assert 640 + 216 + 50 < r["body"] < 640 + 216 + 60, r
+
+
+def test_overhangs_are_measured_on_few_triangles_even_after_a_fine_look(cmd, tmp_path):
+    """FreeCAD hands out the fine triangles a shape already has when coarse ones are asked for."""
+    code = (f"import sys\nsys.path.insert(0, {str(ADDON)!r})\nimport Part\nfrom claudebridge.printkit import pieces\n"
+            "from claudebridge.printkit.common import Item, Piece, V\n"
+            "b = Part.makeBox(20, 20, 8)\nb = b.makeFillet(1.0, b.Edges)\n"
+            "t = Part.makeBox(30, 30, 4, V(-5, -5, 8))\n"
+            "p, q = Piece([Item('a', 'a', '#000', b)]), Piece([Item('t', 't', '#fff', t)])\np.id, q.id = 'a', 't'\n"
+            "fine = len(p.surface.tris)\n"
+            "_result = {'fine': fine, 'coarse': len(pieces._triangles(p)), 'alone': pieces._overhang([q], V(0, 0, 1)),\n"
+            "           'on_top': pieces._overhang([p, q], V(0, 0, 1)), 'turned': pieces._overhang([p, q], V(0, 0, -1))}\n")
+    r = score.run_freecad(code, cmd)
+    assert r["coarse"] < r["fine"] / 3, r
+    assert r["alone"] == 0.0 and r["on_top"] > 0.05 and r["turned"] < r["on_top"], r
+
+
+def test_one_socket_that_cannot_be_cut_does_not_hold_up_the_others(cmd):
+    """The batch is halved down to the one to blame; before, every socket of the host was then cut by itself."""
+    code = (f"import sys\nsys.path.insert(0, {str(ADDON)!r})\nimport Part\nfrom claudebridge.printkit import joints\n"
+            "from claudebridge.printkit.common import Item, Piece, V\n"
+            "big = Piece([Item('a', 'a', '#000', Part.makeBox(200, 20, 10))])\n"
+            "jobs = [{'n': n, 'cuts': [Part.makeBox(4, 4, 4, V(5 + 12 * n, 5, 8))]} for n in range(15)]\n"
+            "jobs[6]['cuts'] = [Part.makeBox(190, 18, 9, V(5, 1, 0.5))]\n"             # takes more than half of the host
+            "asked = []\nreal = joints._taken\n"
+            "joints._taken = lambda shape, tool: asked.append(len(tool)) or real(shape, tool)\n"
+            "bad = joints._sockets(big, jobs, True)\n"
+            "_result = {'bad': [j['n'] for j in bad], 'asked': len(asked), 'volume': big.shape.Volume}\n")
+    r = score.run_freecad(code, cmd)
+    assert r["bad"] == [6] and r["asked"] <= 9, r
+    assert abs(r["volume"] - (200 * 20 * 10 - 14 * 32)) < 1e-3, "all the others are cut"
