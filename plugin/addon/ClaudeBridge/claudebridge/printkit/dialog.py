@@ -12,6 +12,8 @@ import FreeCADGui as Gui
 from PySide import QtCore, QtGui, QtWidgets
 
 from ..bridge import childenv
+from ..panel import icons, window
+from ..panel.chat_view import Flow
 from . import guide, plan
 
 PARAMS = "User parameter:BaseApp/Preferences/Mod/ClaudeBridge/PrintExport"
@@ -24,6 +26,7 @@ if not getattr(sys, "_fcb_print_export", False):   # freecadcmd can run a script
     report = engine.run({path!r}, json.load(open({options!r}, encoding="utf-8")), {out!r})
     print("\\nFCB_PRINT_OK", flush=True)
 """
+GREY = "#8a8880"           # readable on light and dark, as the arrows of the fields
 _open: list[Any] = []
 
 
@@ -63,108 +66,218 @@ def collect(doc: Any) -> list[dict[str, Any]]:
     return out
 
 
+class Chip(QtWidgets.QPushButton):
+    """A name that is on (with a tick) or off."""
+
+    def __init__(self, text: str, on: bool) -> None:
+        super().__init__()
+        self.setObjectName("chip")
+        self.setCheckable(True)
+        self.setAutoDefault(False)
+        self.setCursor(QtCore.Qt.PointingHandCursor)
+        self.setToolTip(text)
+        self.setAccessibleName(text)
+        self.name = text if len(text) <= 44 else text[:42].rstrip(" ,") + "…"
+        self.toggled.connect(self._show)
+        self.setChecked(on)
+        self._show(on)
+
+    def _show(self, on: bool) -> None:
+        self.setText(("✓ " if on else "+ ") + self.name)
+
+
 def default_folder(doc: Any) -> str:
     from ..bridge import ops
 
     return os.path.join(ops.project_folder(doc), "print")
 
 
-class PrintDialog(QtWidgets.QDialog):
+class PrintDialog(window.Window):
+    """What most people need is in view: the printer, what to make, where to. The printer's data shows for an own
+    printer only, rare choices are folded away."""
+
     def __init__(self, doc: Any, parent: Any = None) -> None:
-        super().__init__(parent)
+        self.t = plan.TEXT[language()]
+        super().__init__(self.t["dialog"], parent)
         self.doc = doc
         self.lang = language()
-        self.t = plan.TEXT[self.lang]
         self.items = collect(doc)
         self.params = App.ParamGet(PARAMS)
-        self.setWindowTitle(self.t["dialog"])
+        self.proc: Any = None
+        self.job: dict[str, str] = {}
         lay = QtWidgets.QVBoxLayout(self)
-        form = QtWidgets.QFormLayout()
+        lay.setContentsMargins(0, 0, 0, 0)
+        lay.setSpacing(0)
+        self.moving = plan.detect_moving(self.items)
+        parts = [window.label(doc.Label, "title"), window.label(self._summary(), "muted"), self._printer_card(),
+                 window.label(self.t["make"], "heading"), self._make_card()]
+        moving = self._moving_card()
+        if self.moving:
+            parts += [window.label(self.t["moving"], "heading"), moving]
+        parts += [self._more_button(), self.more]
+        self.content = window.column(*parts)
+        self.area = window.scrolled(self.content)
+        lay.addWidget(self.area, 1)
+        lay.addWidget(self._footer())
+        window.guard_wheel(self)
+        self.printer.currentTextChanged.connect(self._printer_changed)
+        for w in (*self.bed, self.nozzle, self.slots):
+            w.valueChanged.connect(self._show_specs)
+        for w in (self.whole, self.split):
+            w.toggled.connect(self._choice_changed)
+        self._printer_changed(self.printer.currentText())
+        self._choice_changed()
+        self.resize(560, 640)
+
+    def _summary(self) -> str:
+        if not self.items:
+            return self.t["no_objects"]
+        size = [max(o["hi"][i] for o in self.items) - min(o["lo"][i] for o in self.items) for i in range(3)]
+        x, y, z = (f"{v:.0f}" for v in size)
+        return self.t["summary"].format(n=len(self.items), c=self._colors(), x=x, y=y, z=z)
+
+    def _colors(self) -> int:
+        return len(set(plan.group_colors({o["name"]: o["color"] for o in self.items}).values()))
+
+    def _printer_card(self) -> Any:
+        card = window.Card()
         self.printer = QtWidgets.QComboBox()
         self.printer.addItems([*plan.PRINTERS, self.t["custom"]])
+        self.printer.setMinimumWidth(200)
         saved = self.params.GetString("Printer", "")
         if saved and self.printer.findText(saved) >= 0:
             self.printer.setCurrentText(saved)
-        self.printer.currentTextChanged.connect(self._printer_changed)
-        form.addRow(self.t["printer"], self.printer)
+        card.row(self.t["printer"], self.printer, " ")
+        self.specs = card.rows[0].findChild(QtWidgets.QLabel, "muted")
         self.bed = [self._spin(50, 2000, 250) for _ in range(3)]
-        bed_row = QtWidgets.QHBoxLayout()
-        for s in self.bed:
-            bed_row.addWidget(s)
-        form.addRow(self.t["bed"], bed_row)
+        beds = QtWidgets.QHBoxLayout()
+        beds.setSpacing(6)
+        for axis, s in zip("XYZ", self.bed, strict=True):
+            s.setAccessibleName(f"{self.t['bed']} {axis}")
+            s.setFixedWidth(78)
+            beds.addWidget(s)
         self.nozzle = QtWidgets.QDoubleSpinBox()
         self.nozzle.setRange(0.02, 1.2)
         self.nozzle.setSingleStep(0.1)
         self.nozzle.setValue(0.4)
-        form.addRow(self.t["nozzle"], self.nozzle)
         self.slots = self._spin(1, 16, 1)
-        form.addRow(self.t["slots"], self.slots)
         self.process = QtWidgets.QComboBox()
         self.process.addItems(["FDM", "Resin"])
-        form.addRow(self.t["process"], self.process)
+        self.process.currentIndexChanged.connect(self._show_specs)
+        self.own_rows = [card.row(self.t[key], w) for key, w in (("bed", beds), ("nozzle", self.nozzle),
+                                                                 ("slots", self.slots), ("process", self.process))]
+        return card
+
+    def _make_card(self) -> Any:
+        card = window.Card()
+        self.whole, self.split = window.Switch(), window.Switch()
+        self.whole.setChecked(True)
+        card.row(self.t["whole_t"], self.whole, self.t["whole_h"])
+        card.row(self.t["split_t"], self.split, self.t["split_h"])
+        self.join = QtWidgets.QComboBox()
+        self.join.addItem(self.t["pins_s"], "pins")
+        self.join.addItem(self.t["glue_s"], "glue")
+        self.join.setCurrentIndex(max(0, self.join.findData(self.params.GetString("Join", "pins"))))
+        self.join_row = card.row(self.t["join"], self.join, self.t["join_h"])
+        return card
+
+    def _moving_card(self) -> Any:
+        card = window.Card()
+        names = {o["name"]: o["label"] for o in self.items}
+        self.moving_boxes = [Chip(", ".join(names[n] for n in m["objects"]), bool(m["checked"])) for m in self.moving]
+        if self.moving_boxes:
+            card.row("", Flow(self.moving_boxes), self.t["moving_h"], wide=True)
+        return card
+
+    def _more_button(self) -> Any:
+        self.details = QtWidgets.QPushButton()
+        self.details.setObjectName("fold")
+        self.details.setCheckable(True)
+        self.details.setAutoDefault(False)
+        self.details.setCursor(QtCore.Qt.PointingHandCursor)
+        self.more = window.Card()
+        self.merge = window.Switch()
+        self.more.row(self.t["merge_t"], self.merge, self.t["merge_h"])
         self.guide_lang = QtWidgets.QComboBox()
         self.guide_lang.addItems(["Deutsch", "English"])
-        chosen = self.params.GetString("Language", self.lang)
-        self.guide_lang.setCurrentIndex(0 if chosen == "de" else 1)
-        form.addRow(self.t["guide_lang"], self.guide_lang)
-        lay.addLayout(form)
-        self.whole = QtWidgets.QCheckBox(self.t["whole"])
-        self.whole.setChecked(True)
-        self.split = QtWidgets.QCheckBox(self.t["split"])
-        self.merge = QtWidgets.QCheckBox(self.t["merge"])
-        lay.addWidget(self.whole)
-        lay.addWidget(self.split)
-        lay.addWidget(self.merge)
-        box = QtWidgets.QGroupBox(self.t["join"])
-        inner = QtWidgets.QVBoxLayout(box)
-        self.pins = QtWidgets.QRadioButton(self.t["pins"])
-        self.glue = QtWidgets.QRadioButton(self.t["glue"])
-        (self.glue if self.params.GetString("Join", "pins") == "glue" else self.pins).setChecked(True)
-        inner.addWidget(self.pins)
-        inner.addWidget(self.glue)
-        lay.addWidget(box)
-        move = QtWidgets.QGroupBox(self.t["moving"])
-        move_lay = QtWidgets.QVBoxLayout(move)
-        self.moving = plan.detect_moving(self.items)
-        label = {o["name"]: o["label"] for o in self.items}
-        self.moving_boxes = []
-        for m in self.moving:
-            check = QtWidgets.QCheckBox(", ".join(label[n] for n in m["objects"]))
-            check.setChecked(bool(m["checked"]))
-            move_lay.addWidget(check)
-            self.moving_boxes.append(check)
-        if not self.moving:
-            move_lay.addWidget(QtWidgets.QLabel(self.t["none_moving"]))
-        lay.addWidget(move)
+        self.guide_lang.setCurrentIndex(0 if self.params.GetString("Language", self.lang) == "de" else 1)
+        self.more.row(self.t["guide_lang"], self.guide_lang)
+
+        show_it = QtCore.QTimer(self)               # what was unfolded must be in view, once it has its size
+        show_it.setSingleShot(True)
+        show_it.timeout.connect(lambda: self.area.ensureWidgetVisible(self.more))
+
+        def fold(opened: bool) -> None:
+            self.more.setVisible(opened)
+            if icons.available():
+                self.details.setIcon(QtGui.QIcon(icons.pixmap("down" if opened else "right", GREY)))
+                self.details.setText(self.t["more"])
+            else:
+                self.details.setText(("–  " if opened else "+  ") + self.t["more"])
+            if opened:
+                show_it.start()
+
+        self.details.toggled.connect(fold)
+        fold(False)
+        return self.details
+
+    def _footer(self) -> Any:
+        footer = QtWidgets.QFrame()
+        footer.setObjectName("footer")
+        lay = QtWidgets.QVBoxLayout(footer)
+        lay.setContentsMargins(20, 12, 20, 14)
+        lay.setSpacing(8)
         row = QtWidgets.QHBoxLayout()
-        self.folder = QtWidgets.QLineEdit(default_folder(doc))
-        pick = QtWidgets.QPushButton("…")
-        pick.clicked.connect(self._pick)
-        row.addWidget(QtWidgets.QLabel(self.t["folder"]))
+        row.setSpacing(8)
+        self.folder = QtWidgets.QLineEdit(default_folder(self.doc))
+        self.folder.setAccessibleName(self.t["folder_t"])
+        name = window.label(self.t["folder_t"])
+        name.setWordWrap(False)
+        row.addWidget(name)
         row.addWidget(self.folder, 1)
-        row.addWidget(pick)
+        row.addWidget(window.button(self.t["choose"], self._pick))
         lay.addLayout(row)
-        self.state = QtWidgets.QLabel("")
-        self.state.setWordWrap(True)
+        self.state = window.label("", "muted")
+        self.state.setTextInteractionFlags(QtCore.Qt.TextSelectableByMouse)
+        self.state.hide()
         lay.addWidget(self.state)
         self.bar = QtWidgets.QProgressBar()
+        self.bar.setTextVisible(False)
         self.bar.setRange(0, 0)
         self.bar.hide()
         lay.addWidget(self.bar)
         buttons = QtWidgets.QHBoxLayout()
-        self.open_btn = QtWidgets.QPushButton(self.t["open"])
-        self.open_btn.clicked.connect(self._open_folder)
+        buttons.setSpacing(8)
+        self.open_btn = window.button(self.t["open"], self._open_folder)
         self.open_btn.hide()
-        self.start_btn = QtWidgets.QPushButton(self.t["start"])
-        self.start_btn.setDefault(True)
-        self.start_btn.clicked.connect(self.start)
+        self.start_btn = window.button(self.t["start"], self.start, main=True)
         buttons.addStretch(1)
         buttons.addWidget(self.open_btn)
+        buttons.addWidget(window.button(self.t["close"], self.reject))
         buttons.addWidget(self.start_btn)
         lay.addLayout(buttons)
-        self.proc: Any = None
-        self.job: dict[str, str] = {}
-        self._printer_changed(self.printer.currentText())
+        return footer
+
+    def _say(self, text: str, error: bool = False) -> None:
+        self.state.setObjectName("error" if error else "muted")
+        self.state.setText(text)
+        self.state.setVisible(bool(text))
+        self.state.style().unpolish(self.state)
+        self.state.style().polish(self.state)
+
+    def _choice_changed(self, *_: Any) -> None:
+        self.join_row.setVisible(self.split.isChecked())
+        nothing = not (self.whole.isChecked() or self.split.isChecked())
+        if self.proc is None or self.proc.state() == QtCore.QProcess.NotRunning:
+            self.start_btn.setEnabled(not nothing and bool(self.items))
+            self._say(self.t["pick_one"] if nothing else "")
+
+    def _show_specs(self, *_: Any) -> None:
+        slots = self.slots.value()
+        self.specs.setText(self.t["specs"].format(
+            bed=" × ".join(str(s.value()) for s in self.bed), nozzle=f"{self.nozzle.value():g}",
+            slots=self.t["slots_1"] if slots == 1 else self.t["slots_n"].format(n=slots),
+            process=self.process.currentText()).replace(" ", "\u00a0").replace("\u00a0·\u00a0", "\u00a0· "))
 
     @staticmethod
     def _spin(low: int, high: int, value: int) -> Any:
@@ -175,26 +288,27 @@ class PrintDialog(QtWidgets.QDialog):
 
     def _printer_changed(self, text: str) -> None:
         preset = plan.PRINTERS.get(text)
-        for w in (*self.bed, self.nozzle, self.slots, self.process):
-            w.setEnabled(preset is None)
+        for row in self.own_rows:
+            row.setVisible(preset is None)
         if preset:
             for s, v in zip(self.bed, preset["bed"], strict=True):
                 s.setValue(v)
             self.nozzle.setValue(preset["nozzle"])
             self.slots.setValue(preset["slots"])
             self.process.setCurrentIndex(1 if preset["process"] == "resin" else 0)
+        self._show_specs()
         self._split_default()
 
     def _split_default(self) -> None:
         """One print unless it cannot work: too many colours for the printer, or too big for its bed."""
-        colors = len(set(plan.group_colors({o["name"]: o["color"] for o in self.items}).values()))
+        colors = self._colors()
         fits = all(max(o["hi"][i] for o in self.items) - min(o["lo"][i] for o in self.items) <= s.value()
                    for i, s in enumerate(self.bed)) if self.items else True
         changes = plan.color_layers([(o["color"], o["lo"][2], o["hi"][2]) for o in self.items])["changes"]
         self.split.setChecked(plan.split_needed(colors, self.slots.value(), fits, changes))
 
     def _pick(self) -> None:
-        path = QtWidgets.QFileDialog.getExistingDirectory(self, self.t["folder"], self.folder.text())
+        path = QtWidgets.QFileDialog.getExistingDirectory(self, self.t["folder_t"], self.folder.text())
         if path:
             self.folder.setText(path)
 
@@ -206,7 +320,7 @@ class PrintDialog(QtWidgets.QDialog):
                   for m, c in zip(self.moving, self.moving_boxes, strict=True) if c.isChecked()]
         return {"name": self.doc.Label, "lang": "de" if self.guide_lang.currentIndex() == 0 else "en",
                 "whole": self.whole.isChecked(),
-                "split": self.split.isChecked(), "join": "pins" if self.pins.isChecked() else "glue",
+                "split": self.split.isChecked(), "join": self.join.currentData(),
                 "merge_colors": self.merge.isChecked(),
                 "colors": {o["name"]: o["color"] for o in self.items}, "moving": chosen,
                 "printer": {"name": self.printer.currentText(), "bed": [s.value() for s in self.bed],
@@ -215,7 +329,7 @@ class PrintDialog(QtWidgets.QDialog):
 
     def start(self) -> None:
         if not self.items:
-            self.state.setText(self.t["no_objects"])
+            self._say(self.t["no_objects"])
             return
         options = self.options()
         self.params.SetString("Printer", self.printer.currentText())
@@ -224,7 +338,7 @@ class PrintDialog(QtWidgets.QDialog):
         self.start_btn.setEnabled(False)
         self.open_btn.hide()
         self.bar.show()
-        self.state.setText(self.t["working"])
+        self._say(self.t["working"])
         self.job = prepare(self.doc, options, self.folder.text())
         self.proc = QtCore.QProcess(self)
         self.proc.setProcessEnvironment(_environment())
@@ -239,10 +353,10 @@ class PrintDialog(QtWidgets.QDialog):
         output = bytes(self.proc.readAll()).decode("utf-8", "replace")
         result = finish(self.job, output)
         if result["ok"]:
-            self.state.setText(self.t["done"].format(n=result["pieces"], path=self.folder.text()))
+            self._say(self.t["done"].format(n=result["pieces"], path=self.folder.text()))
             self.open_btn.show()
         else:
-            self.state.setText(self.t["failed"].format(why=result["why"]))
+            self._say(f"{self.t['failed_t']} {result['why']}", error=True)
 
 
 def _freecadcmd() -> list[str]:
@@ -351,7 +465,7 @@ def show() -> None:
     doc = App.ActiveDocument
     parent = Gui.getMainWindow()
     if doc is None or not collect(doc):
-        QtWidgets.QMessageBox.information(parent, plan.TEXT[language()]["dialog"], plan.TEXT[language()]["no_objects"])
+        window.tell(plan.TEXT[language()]["dialog"], plan.TEXT[language()]["no_objects"], parent)
         return
     dialog = PrintDialog(doc, parent)
     _open.append(dialog)

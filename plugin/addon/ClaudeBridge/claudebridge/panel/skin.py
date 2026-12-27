@@ -1,4 +1,4 @@
-"""The style sheet of the chat panel, for the light and the dark theme."""
+"""The style sheets of the chat panel and of ClaudeBridge's windows, for the light and the dark theme."""
 
 from __future__ import annotations
 
@@ -60,4 +60,84 @@ QScrollArea#chatView QScrollBar::add-line:vertical, QScrollArea#chatView QScroll
     height: 0; border: none; background: none; }}
 QScrollArea#chatView QScrollBar::add-page:vertical, QScrollArea#chatView QScrollBar::sub-page:vertical {{
     background: transparent; }}
+"""
+
+
+def window_sheet(t: dict[str, str], images: str) -> str:
+    """For a window named claudeWindow (window.py)."""
+    pics = images.replace("\\", "/")
+    w = "QWidget#claudeWindow"
+    field = f"{w} QLineEdit, {w} QSpinBox, {w} QDoubleSpinBox, {w} QComboBox"
+    return f"""
+{w} {{ background: {t['page']}; color: {t['text']}; }}
+{w} QScrollArea#page, {w} QWidget#pageContent, {w} QStackedWidget {{ background: {t['page']}; border: none; }}
+{w} QLabel {{ background: transparent; border: none; color: {t['text']}; padding: 0; }}
+{w} QLabel#muted {{ color: {t['muted']}; font-size: 12px; }}
+{w} QLabel#title {{ font-size: 17px; font-weight: 600; }}
+{w} QLabel#heading {{ color: {t['muted']}; font-size: 12px; font-weight: 600; padding: 8px 0 0 0; }}
+{w} QLabel#error {{ color: {t['error']}; }}
+{w} QFrame#card {{ background: {t['card']}; border: 1px solid {t['line']}; border-radius: 12px; }}
+{w} QFrame#firstRow {{ background: transparent; border: none; }}
+{w} QFrame#row {{ background: transparent; border: none; border-top: 1px solid {t['line']}; border-radius: 0; }}
+{w} QFrame#footer {{ background: {t['page']}; border: none; border-top: 1px solid {t['line']}; border-radius: 0; }}
+{field} {{ background: {t['page']}; color: {t['text']}; border: 1px solid {t['line']}; border-radius: 7px;
+    padding: 4px 8px; min-height: 20px; margin: 0; selection-background-color: {t['link']};
+    selection-color: {t['page']}; }}
+{w} QLineEdit:focus, {w} QSpinBox:focus, {w} QDoubleSpinBox:focus, {w} QComboBox:focus {{
+    border: 1px solid {t['link']}; }}
+{w} QLineEdit:disabled, {w} QSpinBox:disabled, {w} QDoubleSpinBox:disabled, {w} QComboBox:disabled {{
+    color: {t['muted']}; }}
+{w} QComboBox::drop-down {{ border: none; background: transparent; width: 24px; }}
+{w} QComboBox::down-arrow {{ image: url("{pics}/down.png"); width: 12px; height: 12px; }}
+{w} QComboBox QAbstractItemView {{ background: {t['card']}; color: {t['text']}; border: 1px solid {t['line']};
+    selection-background-color: {t['hover']}; selection-color: {t['text']}; outline: none; }}
+{w} QAbstractSpinBox::up-button, {w} QAbstractSpinBox::down-button {{ subcontrol-origin: border; width: 20px;
+    border: none; background: transparent; }}
+{w} QAbstractSpinBox::up-button {{ subcontrol-position: top right; margin: 2px 2px 0 0; }}
+{w} QAbstractSpinBox::down-button {{ subcontrol-position: bottom right; margin: 0 2px 2px 0; }}
+{w} QAbstractSpinBox::up-button:hover, {w} QAbstractSpinBox::down-button:hover {{ background: {t['hover']};
+    border-radius: 4px; }}
+{w} QAbstractSpinBox::up-arrow {{ image: url("{pics}/up.png"); width: 10px; height: 10px; }}
+{w} QAbstractSpinBox::down-arrow {{ image: url("{pics}/down.png"); width: 10px; height: 10px; }}
+{w} QPushButton#pill, {w} QPushButton#main, {w} QPushButton#danger {{ min-width: 0; min-height: 20px; margin: 0;
+    padding: 5px 14px; border-radius: 8px; font-weight: normal; }}
+{w} QPushButton#pill {{ background: transparent; border: 1px solid {t['line']}; color: {t['text']}; }}
+{w} QPushButton#pill:hover {{ background: {t['hover']}; }}
+{w} QPushButton#danger {{ background: transparent; border: 1px solid {t['error']}; color: {t['error']}; }}
+{w} QPushButton#danger:hover {{ background: {t['error_bg']}; }}
+{w} QPushButton#main {{ background: {t['text']}; border: 1px solid {t['text']}; color: {t['page']}; }}
+{w} QPushButton#main:hover {{ background: {t['muted']}; border-color: {t['muted']}; }}
+{w} QPushButton#main:disabled, {w} QPushButton#pill:disabled {{ background: transparent; color: {t['muted']};
+    border: 1px solid {t['line']}; }}
+{w} QPushButton:focus#pill, {w} QPushButton:focus#main, {w} QPushButton:focus#danger {{
+    border: 1px solid {t['link']}; }}
+{w} QPushButton#chip {{ background: transparent; border: 1px solid {t['line']}; border-radius: 11px; margin: 0;
+    min-width: 0; min-height: 0; padding: 4px 10px; color: {t['muted']}; font-weight: normal; }}
+{w} QPushButton#chip:checked {{ background: {t['bubble']}; color: {t['text']}; }}
+{w} QPushButton#chip:hover, {w} QPushButton#chip:focus {{ border: 1px solid {t['link']}; }}
+{w} QPushButton#fold {{ background: transparent; border: none; margin: 0; padding: 6px 2px; min-height: 0;
+    text-align: left; color: {t['muted']}; font-weight: normal; }}
+{w} QPushButton#fold:hover, {w} QPushButton#fold:focus {{ color: {t['text']}; }}
+{w} QListWidget#nav {{ background: {t['card']}; border: none; border-right: 1px solid {t['line']}; outline: none;
+    padding: 12px 8px; border-radius: 0; }}
+{w} QListWidget#nav::item {{ color: {t['text']}; border-radius: 7px; padding: 7px 8px; margin: 1px 0; border: none;
+    background: transparent; }}
+{w} QListWidget#nav::item:hover {{ background: {t['hover']}; }}
+{w} QListWidget#nav::item:selected {{ background: {t['bubble']}; color: {t['text']}; }}
+{w} QListWidget#files {{ background: {t['card']}; border: 1px solid {t['line']}; border-radius: 12px; outline: none;
+    padding: 6px; color: {t['text']}; }}
+{w} QListWidget#files::item {{ border-radius: 7px; padding: 6px 8px; border: none; background: transparent;
+    color: {t['text']}; }}
+{w} QListWidget#files::item:hover {{ background: {t['hover']}; }}
+{w} QListWidget#files::item:selected {{ background: {t['bubble']}; color: {t['text']}; }}
+{w} QTextBrowser {{ background: {t['card']}; color: {t['text']}; border: 1px solid {t['line']}; border-radius: 12px;
+    padding: 8px; }}
+{w} QProgressBar {{ background: {t['line']}; border: none; border-radius: 2px; min-height: 4px; max-height: 4px; }}
+{w} QProgressBar::chunk {{ background: {t['accent']}; border-radius: 2px; }}
+{w} QScrollBar:vertical {{ background: transparent; width: 9px; margin: 0; border: none; }}
+{w} QScrollBar::handle:vertical {{ background: {t['line']}; border-radius: 4px; min-height: 30px; margin: 1px;
+    border: none; }}
+{w} QScrollBar::add-line:vertical, {w} QScrollBar::sub-line:vertical {{ height: 0; border: none;
+    background: none; }}
+{w} QScrollBar::add-page:vertical, {w} QScrollBar::sub-page:vertical {{ background: transparent; }}
 """

@@ -228,17 +228,23 @@ def _toggle_panel() -> None:
     toggle_panel()
 
 
+def _tell(title: str, text: str) -> None:
+    from .panel import window
+
+    window.tell(title, text, Gui.getMainWindow())
+
+
 def _show_status() -> None:
-    QtWidgets.QMessageBox.information(Gui.getMainWindow(), "Claude Bridge", status_text())
+    _tell("Claude Bridge status", status_text())
 
 
 def rotate_token() -> None:
     from .bridge import paths, protocol
 
     paths.write_token(protocol.new_token())
-    QtWidgets.QMessageBox.information(
-        Gui.getMainWindow(), "Claude Bridge",
-        "A new token was written. Claude Code uses it from its next call; no restart needed.")
+    _tell(
+        "New token written",
+        "Claude Code uses it from its next call; no restart needed.")
 
 
 def open_log() -> None:
@@ -248,7 +254,7 @@ def open_log() -> None:
 
     path = audit.log_path()
     if not os.path.exists(path):
-        QtWidgets.QMessageBox.information(Gui.getMainWindow(), "Claude Bridge", f"No audit log yet ({path}).")
+        _tell("No audit log yet", f"It appears with Claude's first action: {path}")
         return
     QtGui.QDesktopServices.openUrl(QtCore.QUrl.fromLocalFile(path))
 

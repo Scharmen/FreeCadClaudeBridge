@@ -248,3 +248,24 @@ def test_print_export_names_the_printers_it_knows():
     with pytest.raises(client.BridgeError) as e:
         call("print_export", doc=DOC, printer="Nonexistent 9000")
     assert "Anycubic Kobra S1" in e.value.message
+
+
+def test_the_export_window_shows_only_what_matters_for_the_choice():
+    r = py("""
+from claudebridge.printkit import dialog, plan
+d = dialog.PrintDialog(doc)
+d.printer.setCurrentIndex(0); d.split.setChecked(True)
+def state(): return [d.own_rows[0].isHidden(), d.join_row.isHidden(), d.more.isHidden(), d.start_btn.isEnabled()]
+out = [state(), d.specs.text()]
+d.printer.setCurrentIndex(d.printer.count() - 1); d.split.setChecked(False); d.details.setChecked(True)
+out.append(state())
+d.whole.setChecked(False)
+out += [state()[3], d.state.text()]
+d.whole.setChecked(True); d.moving_boxes[0].setChecked(False)
+out += [state()[3], d.moving_boxes[0].text()[0], len(d.options()["moving"]) if "moving" in d.options() else None, d.isModal()]
+d.deleteLater()
+_result = out
+""")
+    assert r[0] == [True, False, True, True]
+    assert "250" in r[1] and r[2] == [False, True, False, True]
+    assert r[3] is False and r[4] and r[5] is True and r[6] == "+" and r[8] is False

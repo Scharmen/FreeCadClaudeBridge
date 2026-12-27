@@ -16,7 +16,7 @@ import FreeCADGui as Gui
 from PySide import QtCore, QtGui, QtWidgets
 
 from ..bridge import paths, projects, settings
-from . import debuglog, look, sources, updates
+from . import debuglog, look, sources, updates, window
 from .common import _when
 
 SIZE = (560, 420)
@@ -349,23 +349,24 @@ def _browser() -> str:
     return {"darwin": "Finder", "win32": "Explorer"}.get(sys.platform, "folder")
 
 
-class _FilesDialog(QtWidgets.QDialog):
+class _FilesDialog(window.Window):
     def __init__(self, label: str, folder: str, found: list[str], parent: Any = None) -> None:
-        super().__init__(parent)
-        self.setWindowTitle(f"Files of {label}")
-        self.resize(560, 420)
+        super().__init__(f"Files of {label}", parent)
+        self.resize(600, 460)
         lay = QtWidgets.QVBoxLayout(self)
-        where = QtWidgets.QLabel(folder)
-        where.setTextFormat(QtCore.Qt.PlainText)
-        where.setStyleSheet("color: gray")
-        where.setWordWrap(True)
-        lay.addWidget(where)
+        lay.setContentsMargins(20, 18, 20, 16)
+        lay.setSpacing(8)
+        lay.addWidget(window.label(f"Files of {label}", "title"))
+        lay.addWidget(window.label(folder, "muted"))
         self.search = QtWidgets.QLineEdit()
         self.search.setPlaceholderText("Search, e.g. 3mf")
         self.search.textChanged.connect(self._filter)
         lay.addWidget(self.search)
         self.list = QtWidgets.QListWidget()
-        self.list.setAlternatingRowColors(True)
+        self.list.setObjectName("files")
+        self.list.setHorizontalScrollBarPolicy(QtCore.Qt.ScrollBarAlwaysOff)     # long paths: in the tooltip
+        self.list.setTextElideMode(QtCore.Qt.ElideMiddle)
+        self.list.setAccessibleName("Files")
         for path in found:
             rel = os.path.relpath(path, folder)
             item = QtWidgets.QListWidgetItem(f"{path if rel.startswith('..') else rel}\n{_when(os.path.getmtime(path))}"
@@ -377,13 +378,12 @@ class _FilesDialog(QtWidgets.QDialog):
         self.list.currentItemChanged.connect(lambda *_: self._enable())
         lay.addWidget(self.list, 1)
         if not found:
-            lay.addWidget(QtWidgets.QLabel("No files yet. Exports of this model will show up here."))
+            lay.addWidget(window.label("No files yet. Exports of this model will show up here.", "muted"))
         row = QtWidgets.QHBoxLayout()
+        row.setSpacing(8)
         row.addStretch(1)
-        self.reveal_btn = QtWidgets.QPushButton(f"Show in {_browser()}")
-        self.reveal_btn.clicked.connect(lambda: self._open(True))
-        self.open_btn = QtWidgets.QPushButton("Open")
-        self.open_btn.clicked.connect(lambda: self._open(False))
+        self.reveal_btn = window.button(f"Show in {_browser()}", lambda: self._open(True))
+        self.open_btn = window.button("Open", lambda: self._open(False), main=True)
         row.addWidget(self.reveal_btn)
         row.addWidget(self.open_btn)
         lay.addLayout(row)

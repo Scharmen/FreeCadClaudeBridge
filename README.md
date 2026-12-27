@@ -42,7 +42,7 @@ The setup window checks what is missing, offers to install it, then adds the `fr
 <details><summary>Manual install, settings, update, remove</summary>
 
 - **Manual:** install [uv](https://docs.astral.sh/uv/), then in Claude Code `/plugin install freecad --marketplace Scharmen/FreeCadClaudeBridge` and `/freecad:setup` (pass `--freecad <path>` if FreeCAD isn't found). `/freecad:status` checks everything.
-- **Settings:** *Preferences → Claude Bridge* in FreeCAD (projects folder, startup, update check, memory and time limits of headless jobs), or `/freecad:settings`.
+- **Settings:** *Preferences → Claude Bridge* in FreeCAD (general, chat, saving, learning, advanced), or `/freecad:settings`.
 - **Update:** the panel checks once a day and offers **Update now**; or the **…** menu → *Check for updates*. Restart FreeCAD to load a new version.
 - **Remove:** `/freecad:setup --uninstall` (add `--purge` for history and snapshots), then `/plugin uninstall freecad@freecad-claude`.
 

@@ -17,30 +17,26 @@ from typing import Any
 import FreeCADGui as Gui
 from PySide import QtCore, QtGui, QtWidgets
 
-from . import debuglog
-from .look import ACCENT
+from . import debuglog, window
 from .stream import plain_terminal_text, sign_in_link
 
 
-class SignInDialog(QtWidgets.QDialog):
+class SignInDialog(window.Window):
     signed_in = QtCore.Signal()
+    fits = True
 
     def __init__(self, waiting: int, api_key: bool = False, expired: bool = True, parent: Any = None) -> None:
-        super().__init__(parent)
-        self.setWindowTitle("Sign in to Claude")
+        super().__init__("Sign in to Claude", parent)
         self.setMinimumWidth(460)
         self.proc: QtCore.QProcess | None = None
         self.out = ""
         self.link = ""
         self.use_key = False                     # the user chose to enter an API key instead
         lay = QtWidgets.QVBoxLayout(self)
+        lay.setContentsMargins(20, 18, 20, 16)
         lay.setSpacing(10)
-        title = QtWidgets.QLabel("Sign in to Claude" if not expired else "Your API key was not accepted"
-                                 if api_key else "Your Claude sign-in has expired")
-        font = title.font()
-        font.setBold(True)
-        font.setPointSizeF(font.pointSizeF() * 1.25)
-        title.setFont(font)
+        title = window.label("Sign in to Claude" if not expired else "Your API key was not accepted"
+                             if api_key else "Your Claude sign-in has expired", "title")
         lay.addWidget(title)
         kept = {0: "", 1: " Your message is kept and sent afterwards."}.get(
             waiting, f" Your {waiting} messages are kept and sent afterwards.")
@@ -55,7 +51,9 @@ class SignInDialog(QtWidgets.QDialog):
         self.steps.setWordWrap(True)
         self.steps.setTextFormat(QtCore.Qt.RichText)
         self.waiting = waiting
-        lay.addWidget(self.steps)
+        card = window.Card()
+        card.row("", self.steps, wide=True)
+        lay.addWidget(card)
         self._step(1)
 
         self.code_row = QtWidgets.QWidget()
@@ -66,9 +64,7 @@ class SignInDialog(QtWidgets.QDialog):
         self.code.setEchoMode(QtWidgets.QLineEdit.Password)
         self.code.returnPressed.connect(self.send_code)
         row.addWidget(self.code, 1)
-        self.code_btn = QtWidgets.QPushButton("Send code")
-        self.code_btn.setAutoDefault(False)
-        self.code_btn.clicked.connect(self.send_code)
+        self.code_btn = window.button("Send code", self.send_code)
         row.addWidget(self.code_btn)
         self.code_row.hide()
 
@@ -76,27 +72,24 @@ class SignInDialog(QtWidgets.QDialog):
         self.state.setWordWrap(True)
         self.state.setOpenExternalLinks(False)
         self.state.linkActivated.connect(self._link)
+        self.state.hide()
         lay.addWidget(self.state)
         lay.addWidget(self.code_row)
         buttons = QtWidgets.QHBoxLayout()
-        self.key_btn = QtWidgets.QPushButton("Use an API key…")
-        self.key_btn.setAutoDefault(False)
-        self.key_btn.clicked.connect(self._choose_key)
+        buttons.setSpacing(8)
+        self.key_btn = window.button("Use an API key…", self._choose_key)
         buttons.addWidget(self.key_btn)
         buttons.addStretch(1)
-        later = QtWidgets.QPushButton("Not now")
-        later.setAutoDefault(False)
-        later.clicked.connect(self.reject)
-        buttons.addWidget(later)
-        self.start_btn = QtWidgets.QPushButton("Sign in with browser")
-        self.start_btn.setDefault(True)
-        self.start_btn.setStyleSheet(f"QPushButton {{ background-color: {ACCENT}; color: white; font-weight: bold; "
-                                     "border-radius: 4px; padding: 5px 12px; } "
-                                     "QPushButton:disabled { background-color: #777; }")
-        self.start_btn.clicked.connect(self.start)
+        buttons.addWidget(window.button("Not now", self.reject))
+        self.start_btn = window.button("Sign in with browser", self.start, main=True)
         buttons.addWidget(self.start_btn)
         lay.addLayout(buttons)
         self.start_btn.setFocus()
+
+    def _say(self, text: str) -> None:
+        self.state.setText(text)
+        self.state.setVisible(bool(text))
+        self.fit()
 
     def _step(self, now: int) -> None:
         """What to do, with the current step in bold and the finished ones ticked."""
@@ -112,8 +105,8 @@ class SignInDialog(QtWidgets.QDialog):
     def _link(self, what: str) -> None:
         if what == "copy":
             QtWidgets.QApplication.clipboard().setText(self._terminal_command())
-            self.state.setText("Copied. Paste it into a terminal and press Enter; when it says you are signed in, "
-                               "close this window and send your message again.")
+            self._say("Copied. Paste it into a terminal and press Enter; when it says you are signed in, "
+                      "close this window and send your message again.")
         else:
             self.open_page()
 
@@ -126,8 +119,8 @@ class SignInDialog(QtWidgets.QDialog):
 
     def _slow(self, proc: Any) -> None:
         if self.proc is proc and not self.link:
-            self.state.setText("This takes longer than usual. Check your internet connection, or "
-                               "<a href='copy'>copy the terminal command</a> to sign in there.")
+            self._say("This takes longer than usual. Check your internet connection, or "
+                      "<a href='copy'>copy the terminal command</a> to sign in there.")
 
     def _choose_key(self) -> None:
         self.use_key = True
@@ -140,7 +133,7 @@ class SignInDialog(QtWidgets.QDialog):
             return
         claude = claude_process.find_claude()
         if not claude:
-            self.state.setText("Claude Code was not found. Run /freecad:setup in Claude Code.")
+            self._say("Claude Code was not found. Run /freecad:setup in Claude Code.")
             return
         self.out = self.link = ""
         env = QtCore.QProcessEnvironment()
@@ -158,7 +151,7 @@ class SignInDialog(QtWidgets.QDialog):
         proc.errorOccurred.connect(self._failed)
         self.proc = proc
         self.start_btn.setEnabled(False)
-        self.state.setText("Opening your browser…")
+        self._say("Opening your browser…")
         debuglog.log("sign_in", step="start")
         proc.start()
         QtCore.QTimer.singleShot(20000, self, lambda: self._slow(proc))
@@ -170,8 +163,9 @@ class SignInDialog(QtWidgets.QDialog):
         if not self.link and sign_in_link(self.out):
             self.link = sign_in_link(self.out)
             self._step(2)
-            self.state.setText("Waiting for your browser… No page opened? <a href='page'>Open it again</a>")
+            self._say("Waiting for your browser… No page opened? <a href='page'>Open it again</a>")
             self.code_row.show()
+            self.fit()
 
     def open_page(self) -> None:
         if self.link:
@@ -182,7 +176,7 @@ class SignInDialog(QtWidgets.QDialog):
         if code and self.proc is not None:
             self.proc.write((code + "\n").encode("utf-8"))
             self.code.clear()
-            self.state.setText("Checking the code…")
+            self._say("Checking the code…")
 
     def _end(self, message: str) -> None:
         proc, self.proc = self.proc, None
@@ -192,7 +186,7 @@ class SignInDialog(QtWidgets.QDialog):
         self.start_btn.setText("Try again")
         self.code_row.hide()
         self._step(1)
-        self.state.setText(f"{html.escape(message)}<br>Try again, or <a href='copy'>copy the terminal command</a> to "
+        self._say(f"{html.escape(message)}<br>Try again, or <a href='copy'>copy the terminal command</a> to "
                            "sign in there.")
 
     def _finished(self, code: int, _status: Any = None) -> None:
@@ -279,7 +273,10 @@ class SignInMixin:
         dlg.deleteLater()
         if result == QtWidgets.QDialog.Accepted:
             return
-        if use_key and self.ask_api_key():
-            self._send_unsent()
-            return
-        self._append_buttons([("Sign in", "signin:", "option")])
+        def offer() -> None:
+            self._append_buttons([("Sign in", "signin:", "option")])
+
+        if use_key:
+            self.ask_api_key(then=self._send_unsent, otherwise=offer)
+        else:
+            offer()

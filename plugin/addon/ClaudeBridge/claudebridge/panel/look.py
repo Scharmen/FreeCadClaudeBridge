@@ -74,11 +74,11 @@ def theme(dark: bool = False) -> dict[str, str]:
         return {"page": "#1f1f1e", "text": "#ececea", "bubble": "#32322f", "card": "#282826", "line": "#42423e",
                 "hover": "#3a3a37", "muted": "#a5a49d", "link": "#7fb2f0", "ok": "#5cc98a", "error": "#ff8a80",
                 "error_bg": "#3a2523", "table_head": "#32322f", "table_line": "#42423e", "zebra": "#252523",
-                "accent": ACCENT, "warn": "#e5b454"}
+                "accent": ACCENT, "warn": "#e5b454", "off": "#6b6a65"}
     return {"page": "#fcfbf8", "text": "#1f1e1c", "bubble": "#efede6", "card": "#ffffff", "line": "#dad7ce",
             "hover": "#e9e6dd", "muted": "#68665f", "link": "#2563b0", "ok": "#1e7a45", "error": "#b3261e",
             "error_bg": "#fdecea", "table_head": "#f1eee6", "table_line": "#dad7ce", "zebra": "#f8f6f1",
-            "accent": ACCENT, "warn": "#9a6700"}
+            "accent": ACCENT, "warn": "#9a6700", "off": "#a5a299"}
 
 
 TOKENS = {name: f"@{name}@" for name in theme()}      # stands for a colour in stored entries

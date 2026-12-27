@@ -10,7 +10,7 @@ import FreeCAD as App
 import FreeCADGui as Gui
 from PySide import QtCore, QtGui, QtWidgets
 
-from . import chat_tree, chatlog, conversations, debuglog, look
+from . import chat_tree, chatlog, conversations, debuglog, look, window
 from .common import (
     _doc_key,
     _history_path,
@@ -571,19 +571,29 @@ class SidebarMixin:
         if not item:
             self._note("Start the conversation first.")
             return
-        title, ok = QtWidgets.QInputDialog.getText(self, "Claude", "Name of this conversation:", text=item["title"])
-        if ok and title.strip():
-            self.store.rename(self.current_key, item["id"], title)
-            self.refresh_conversations()
+        sid = item["id"]
+
+        def rename(title: str) -> None:
+            key = next((k for k in self.store.data if self.store.find(k, sid)), None)
+            if key:
+                self.store.rename(key, sid, title)
+                self.refresh_conversations()
+
+        window.ask_text("Rename conversation", "The name shown in the chat list.", rename, item["title"], "Rename",
+                        parent=self)
 
     def delete_conversation(self) -> None:
         item = self.store.active(self.current_key)
         if not item or self._working():
             return
-        sure = QtWidgets.QMessageBox.question(
-            self, "Claude", f"Delete the conversation \"{item['title']}\"? It also disappears from Claude Code "
-                            "(terminal and Desktop app).")
-        if sure != QtWidgets.QMessageBox.Yes:
+        window.confirm("Delete this conversation?", f"\"{item['title']}\" also disappears from Claude Code (terminal "
+                       "and Desktop app). This cannot be undone; your model stays as it is.", "Delete",
+                       lambda: self._delete_conversation(item["id"]), parent=self)
+
+    def _delete_conversation(self, sid: str) -> None:
+        item = self.store.active(self.current_key)
+        if not item or item["id"] != sid or self._working():
+            self._note("Nothing was deleted: another conversation is open now, or Claude is working.")
             return
         self._close_session()
         conversations.delete_session_file(item["cwd"], item["id"])

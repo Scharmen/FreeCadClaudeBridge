@@ -14,7 +14,7 @@ import FreeCADGui as Gui
 from PySide import QtCore, QtGui, QtWidgets
 
 from ..bridge import paths
-from . import activity, chatlog, conversations, debuglog, dropping, look, secrets, sources, tips, usage
+from . import activity, chatlog, conversations, debuglog, dropping, look, secrets, sources, tips, usage, window
 from .approvals import ApprovalsMixin
 from .attachments import AttachmentsMixin
 from .chat_view import ChatView
@@ -231,7 +231,7 @@ class ChatPanel(ComposerMixin, SidebarMixin, ApprovalsMixin, AttachmentsMixin, U
             act.triggered.connect(lambda _=False, m=mode: self.set_mode(m))
         menu.addSeparator()
         menu.addAction("Sign in to Claude…").triggered.connect(lambda: self.ask_sign_in(expired=False))
-        menu.addAction("Set API key…").triggered.connect(self.ask_api_key)
+        menu.addAction("Set API key…").triggered.connect(lambda *_: self.ask_api_key())
         menu.addAction("Remove stored API key").triggered.connect(self.clear_api_key)
         menu.addSeparator()
         menu.addAction("New model").triggered.connect(lambda: self.new_model())
@@ -247,9 +247,9 @@ class ChatPanel(ComposerMixin, SidebarMixin, ApprovalsMixin, AttachmentsMixin, U
 
     def set_mode(self, mode: str) -> None:
         if mode == "api_key" and not secrets.get_api_key():
-            self.ask_api_key()
-            if not secrets.get_api_key():
-                mode = "subscription"
+            self._update_mode_label()          # the menu's tick stays where it was until a key is stored
+            self.ask_api_key()                 # storing one switches to it
+            return
         _params().SetString("AuthMode", mode)
         self._update_mode_label()
 
@@ -265,20 +265,25 @@ class ChatPanel(ComposerMixin, SidebarMixin, ApprovalsMixin, AttachmentsMixin, U
         self.mode_label.setToolTip(self.usage.limits_tooltip() if limits else "Plan usage shows here after "
                                    "Claude's first answer (Claude Code reports it with every answer).")
 
-    def ask_api_key(self) -> bool:
-        stored = False
-        key, ok = QtWidgets.QInputDialog.getText(self, "Claude API key", "Anthropic API key (stored in the Keychain):",
-                                                 QtWidgets.QLineEdit.Password)
-        if ok and key.strip():
+    def ask_api_key(self, then: Any = None, otherwise: Any = None) -> None:
+        """Ask for a key and use it; then() once it is stored, otherwise() if there is none."""
+        def store(key: str) -> None:
             try:
                 secrets.set_api_key(key)
-                _params().SetString("AuthMode", "api_key")
-                self._note("API key stored. Mode: API key.")
-                stored = True
             except Exception as e:
                 self._note(f"Could not store the key: {e}", error=True)
-        self._update_mode_label()
-        return stored
+                if otherwise:
+                    otherwise()
+                return
+            _params().SetString("AuthMode", "api_key")
+            self._note("API key stored. Mode: API key.")
+            self._update_mode_label()
+            if then:
+                then()
+
+        window.ask_text("Claude API key", "Your key from the Claude Console. It is kept in this computer's keychain, "
+                        "and Claude's work is billed to it.", store, yes="Use this key", secret=True,
+                        otherwise=otherwise, parent=self)
 
     def clear_api_key(self) -> None:
         secrets.clear_api_key()
@@ -1096,9 +1101,10 @@ class ChatPanel(ComposerMixin, SidebarMixin, ApprovalsMixin, AttachmentsMixin, U
     def _show_thought(self, idx: int) -> None:
         if not 0 <= idx < len(self.thoughts):
             return
-        dlg = QtWidgets.QDialog(self)
-        dlg.setWindowTitle("Claude's thinking")
+        dlg = window.Window("Claude's thinking", self)
+        dlg.setAttribute(QtCore.Qt.WA_DeleteOnClose, True)
         lay = QtWidgets.QVBoxLayout(dlg)
+        lay.setContentsMargins(16, 16, 16, 16)
         view = QtWidgets.QTextBrowser()
         view.setPlainText(self.thoughts[idx] or "(no thinking text)")
         lay.addWidget(view)

@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- The settings are sorted into five areas (General, Chat, Saving, Learning, Advanced) listed at the left, in the look of the chat. Every setting has a short name and one line that says what it does; yes or no is a switch instead of the number 1 or 0. **Defaults for this area** resets only the area you see.
+- The 3D print export shows what most people need: the printer, what to make and where to save it. The printer's data can be edited under "Own printer" only, how the kit is assembled appears with the kit, moving parts are buttons to click on or off, and rare choices are under **More options**. Folder and **Create** stay in view at the bottom.
+- Sign-in, files of a model, API key, rename, delete and the messages of the Claude menu have the same look, light and dark. None of them stops Claude's work in FreeCAD while it is open any more.
+
 ## 1.29.0 – continues when your Claude plan is reset
 
 - When the Claude plan is used up, the chat says which limit it was (5-hour or weekly) and when it resets, instead of showing an error. It keeps your message and offers **Continue automatically**: after the reset the chat goes on by itself. An answer that was stopped halfway is continued, not started again. The time left is shown above the text field, and the wait can be cancelled.
