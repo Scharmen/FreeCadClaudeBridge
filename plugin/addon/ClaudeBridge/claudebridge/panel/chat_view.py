@@ -796,6 +796,17 @@ class ChatView(_DropMixin, QtWidgets.QScrollArea):
     def todos(self, items: list[dict[str, Any]]) -> None:
         self._show(self.log.todos(items)[0])
 
+    def open_card(self, card_id: str) -> dict[str, Any] | None:
+        """The newest card with this id, if it still has its buttons."""
+        item = next((x for x in reversed(self.log.items) if x["k"] == "card" and x["id"] == card_id), None)
+        return item if item and not item.get("done") else None
+
+    def change_card(self, card_id: str, **data: Any) -> None:
+        item = self.open_card(card_id)
+        if item is not None:
+            item.update(data)
+            self._show(next(i for i, x in enumerate(self.log.items) if x is item))
+
     def close_card(self, card_id: str, answer: str) -> None:
         for i in range(len(self.log.items) - 1, -1, -1):
             item = self.log.items[i]

@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- When the Claude plan is used up, the chat says which limit it was (5-hour or weekly) and when it resets, instead of showing an error. It keeps your message and offers **Continue automatically**: after the reset the chat goes on by itself. An answer that was stopped halfway is continued, not started again. The time left is shown above the text field, and the wait can be cancelled.
+- It goes on only while the chat's model is in front; otherwise the panel offers to open it. A computer that was asleep goes on after waking up. After a restart of FreeCAD the chat still waits; if the reset passed while FreeCAD was closed, it asks first. When a reset does not help, it tries at most three times.
+- New setting `chat.resume_after_limit`: 1 continues after every reset without asking first (default 0).
+
 ## 1.28.0 – details from reference pictures, also in shadow
 
 - New tool `study_picture`: Claude reads the details of a reference picture before it models, also in shadow and bad light. It opens the picture tile by tile from the original pixels, enlarged, brightened and as a pure detail view, and hatches the places where the picture shows nothing, so that traces of compression are not taken for shapes. Until now Claude saw at most 1024 pixels of it, as it was.

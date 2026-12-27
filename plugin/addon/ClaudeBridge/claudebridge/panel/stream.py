@@ -12,6 +12,7 @@ Events (dicts with a "kind" key):
   permission_denied  tool, message
   result         is_error, text, errors, session_id, cost_usd, denials, duration_ms, num_turns, usage, model_usage
   usage          message, model, context (tokens sent), output, thinking (per API call; see usage.py)
+                 limit {type, resets_at}: only when the plan's usage limit ended the turn (resets_at may be None)
   rate_limit     status, type, windows {name: {utilization 0..1, resets_at, status}} (subscription)
   invalid        line (non-JSON output)
 Full chat (persistent session, --input-format stream-json):
@@ -37,6 +38,9 @@ from typing import Any
 
 FREECAD_TOOL_PREFIX = "mcp__plugin_freecad_freecad__"
 MAX_CONTENT = 60000
+USED_UP = "usage_limit_reached"      # Claude Code's own mark for a used-up plan; a busy server never has it
+_USED_UP_WORDS = re.compile(r"(hit|reached) your .{0,40}\blimit|usage limit reached|out of (extra usage|usage credits)",
+                            re.I)
 
 
 class TurnTracker:
@@ -70,6 +74,8 @@ class StreamParser:
     def __init__(self) -> None:
         self._buf = b""
         self._no_login = False                    # the running turn failed for lack of a login
+        self._limit: dict[str, Any] | None = None    # the running turn was refused: the plan is used up
+        self._rejected: dict[str, Any] = {}          # the last limit Claude Code reported as used up
         self._deltas_in_message = False
         self._message: str | None = None
         self._model: str | None = None
@@ -123,7 +129,10 @@ class StreamParser:
         if t == "result":
             denials = ev.get("permission_denials") or []
             no_login, self._no_login = self._no_login, False
-            return [{"kind": "result", **({"no_login": True} if no_login else {}), "is_error": bool(ev.get("is_error")),
+            limit = self._limit_of(ev)
+            self._limit, self._rejected = None, {}
+            return [{"kind": "result", **({"no_login": True} if no_login else {}),
+                     **({"limit": limit} if limit else {}), "is_error": bool(ev.get("is_error")),
                      "text": ev.get("result") or "", "errors": [str(e) for e in ev.get("errors") or []],
                      "session_id": ev.get("session_id"),
                      "cost_usd": ev.get("total_cost_usd"), "subtype": sub,
@@ -131,7 +140,9 @@ class StreamParser:
                      "usage": ev.get("usage") or {}, "model_usage": ev.get("modelUsage") or {},
                      "denials": [d.get("tool_name", "?") if isinstance(d, dict) else str(d) for d in denials]}]
         if t == "rate_limit_event":
-            return [_rate_limit(ev.get("rate_limit_info") or {})]
+            info = ev.get("rate_limit_info") or {}
+            self._rejected = _limit(info) if info.get("status") == "rejected" else {}
+            return [_rate_limit(info)]
         if t == "control_request":
             return [_control_request(ev)]
         if t == "control_response":
@@ -139,6 +150,18 @@ class StreamParser:
             return [{"kind": "control_response", "request_id": r.get("request_id"), "ok": r.get("subtype") == "success",
                      "response": r.get("response"), "error": r.get("error")}]
         return []
+
+    def _limit_of(self, ev: dict[str, Any]) -> dict[str, Any] | None:
+        """Which limit ended this turn and when it resets; None when it ended for another reason. Older versions
+        of Claude Code only say it in words."""
+        words = str(ev.get("result") or "")
+        if not ev.get("is_error") or not (ev.get("api_error") == USED_UP or self._limit is not None
+                                          or _USED_UP_WORDS.search(words)):
+            return None
+        found = [x for x in (self._limit, self._rejected) if x]
+        stamp = re.search(r"\|(\d{10})\b", words)
+        times = [x["resets_at"] for x in found if x["resets_at"]] + ([int(stamp[1])] if stamp else [])
+        return {"type": next((x["type"] for x in found if x["type"]), None), "resets_at": max(times, default=None)}
 
     def _stream_event(self, e: dict[str, Any]) -> list[dict[str, Any]]:
         if e.get("type") == "message_start":
@@ -166,6 +189,9 @@ class StreamParser:
         if str(ev.get("error") or "").startswith("authentication"):
             self._no_login = True
             return out                            # "Please run /login" is no answer of Claude; the result says it too
+        if ev.get("api_error") == USED_UP:
+            self._limit = _limit((ev.get("api_error_params") or {}).get("rate_limit_info") or {})
+            return out
         for block in (ev.get("message") or {}).get("content") or []:
             bt = block.get("type")
             if bt == "text" and not self._deltas_in_message:
@@ -193,6 +219,14 @@ def _rate_limit(info: dict[str, Any]) -> dict[str, Any]:
     windows = {name: {"utilization": w.get("utilization"), "resets_at": w.get("resetsAt"), "status": w.get("status")}
                for name, w in (info.get("unifiedWindows") or {}).items() if isinstance(w, dict)}
     return {"kind": "rate_limit", "status": info.get("status"), "type": info.get("rateLimitType"), "windows": windows}
+
+
+def _limit(info: dict[str, Any]) -> dict[str, Any]:
+    """The later reset counts when the 5-hour and the weekly limit are both used up."""
+    times = [w.get("resetsAt") for w in (info.get("unifiedWindows") or {}).values()
+             if isinstance(w, dict) and w.get("status") == "rejected"]
+    times.append(info.get("resetsAt") or info.get("overageResetsAt"))
+    return {"type": info.get("rateLimitType"), "resets_at": max((t for t in times if t), default=None)}
 
 
 def _control_request(ev: dict[str, Any]) -> dict[str, Any]:

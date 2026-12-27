@@ -39,6 +39,8 @@ SCHEMA: dict[str, tuple[Any, Any, Any, str, str]] = {
                                        "in the chat (1 = yes, 0 = no)"),
     "chat.compact_at_k": (200, 0, 900, "k tokens",
                           "Compact a chat when its context passes this size; long chats cost less (0 = never)"),
+    "chat.resume_after_limit": (0, 0, 1, "", "When the Claude plan is used up, continue automatically after the reset "
+                                           "without asking first (1 = yes, 0 = ask)"),
     "chat.redraw_ms": (100, 0, 2000, "ms",
                        "While Claude's script runs, let FreeCAD redraw this often (0 = freeze until it is done)"),
 }

@@ -36,6 +36,7 @@ from .common import (
 )
 from .composer import PLACEHOLDER, ComposerMixin
 from .results import ResultsMixin
+from .resuming import ResumeMixin
 from .saving import SavingMixin
 from .sidebar import SidebarMixin
 from .signin import SignInMixin
@@ -52,7 +53,7 @@ from .widgets import _ActiveDocWatcher
 
 
 class ChatPanel(ComposerMixin, SidebarMixin, ApprovalsMixin, AttachmentsMixin, UpdatesMixin, SignInMixin, SavingMixin,
-                ResultsMixin,
+                ResultsMixin, ResumeMixin,
                 QtWidgets.QDockWidget):
     def __init__(self, parent: Any = None) -> None:
         super().__init__("Claude", parent)
@@ -78,6 +79,7 @@ class ChatPanel(ComposerMixin, SidebarMixin, ApprovalsMixin, AttachmentsMixin, U
         self.recap = ""                            # what a new session is told about the lost one
         self.activity = activity.Activity()
         self.usage = _load_usage()
+        self._init_resume()                        # chats that wait until the plan's limit is reset
         self.stall_noted = False
         self.created_in_turn: set[str] = set()     # documents Claude created during the running turn
         self.doc_keys: dict[str, str] = {}         # document name -> its key before the next save
@@ -338,6 +340,9 @@ class ChatPanel(ComposerMixin, SidebarMixin, ApprovalsMixin, AttachmentsMixin, U
             self.create_debug_report()
         elif url.scheme() == "signin":
             self.ask_sign_in(expired=False)
+        elif url.scheme() == "resume":
+            what, _, sid = rest.partition(":")
+            self._on_resume_link(what, sid)
         elif url.scheme() == "quick":
             what, _, name = QtCore.QUrl.fromPercentEncoding(rest.encode("utf-8")).partition(":")
             self._quick(what, name)
@@ -382,6 +387,7 @@ class ChatPanel(ComposerMixin, SidebarMixin, ApprovalsMixin, AttachmentsMixin, U
             self.session.close()
             self.session = None
         self.outbox, self.in_turn, self.recap = [], [], ""
+        self.resumed = None
         self.perms.clear()
         self.session_always.clear()
         self._update_approval_bar()
@@ -445,10 +451,9 @@ class ChatPanel(ComposerMixin, SidebarMixin, ApprovalsMixin, AttachmentsMixin, U
             text = (f"Feedback on your last result: {fb['rating']}. I say: \"{text}\". First call record_feedback "
                     f"with rating \"{fb['rating']}\", my words, the request and one general lesson worth remembering "
                     "for future models; then fix the model accordingly.")
-        blocks = dropping.content_blocks(self.attachments)
-        references = dropping.reference_lines(self.attachments)
-        names = [a["name"] for a in self.attachments]
-        pictures = [a["path"] for a in self.attachments if a["kind"] == "image"]
+        attached = self.attachments
+        blocks = dropping.content_blocks(attached) if slash else None
+        names = [a["name"] for a in attached]
         if echo:
             self.input.clear()
             self._show_message(text)
@@ -478,18 +483,24 @@ class ChatPanel(ComposerMixin, SidebarMixin, ApprovalsMixin, AttachmentsMixin, U
         debuglog.log("send", doc=self.current_key, session=session.session_id, text=text, files=len(names),
                      queued=queued)
         # slash commands go to Claude Code as typed; everything else gets the FreeCAD context line
-        only_pictures = bool(pictures) and len(pictures) == len(names)
-        ask = text or ("Look at the attached picture." if only_pictures else "Look at the attached files.")
-        prompt = text if slash else context_line() + "\n\n" + ask
-        focus = tips.part_focus(self._current_part())
-        if focus and not slash:
-            prompt = focus + "\n" + prompt
-        if pictures and not slash:
-            prompt += "\n\n" + usage.picture_line(pictures)
-        if references and not slash:
-            prompt += "\n\n" + "\n".join(references)
-        self._deliver(session, prompt, blocks)
+        self._deliver(session, *((text, blocks) if slash else self._compose(text, attached)))
         self._busy(True)
+
+    def _compose(self, text: str, attached: list[dict[str, Any]]) -> tuple[str, Any]:
+        """The message as Claude gets it: with FreeCAD's state, the sub chat's part and the attached files."""
+        pictures = [a["path"] for a in attached if a["kind"] == "image"]
+        only_pictures = bool(pictures) and len(pictures) == len(attached)
+        ask = text or ("Look at the attached picture." if only_pictures else "Look at the attached files.")
+        prompt = context_line() + "\n\n" + ask
+        focus = tips.part_focus(self._current_part())
+        if focus:
+            prompt = focus + "\n" + prompt
+        if pictures:
+            prompt += "\n\n" + usage.picture_line(pictures)
+        references = dropping.reference_lines(attached)
+        if references:
+            prompt += "\n\n" + "\n".join(references)
+        return prompt, dropping.content_blocks(attached)
 
     def _deliver(self, session: ClaudeSession, prompt: str, blocks: Any) -> None:
         self.outbox.append((prompt, blocks))
@@ -616,6 +627,7 @@ class ChatPanel(ComposerMixin, SidebarMixin, ApprovalsMixin, AttachmentsMixin, U
 
     def _busy(self, busy: bool) -> None:
         self.is_busy = busy
+        self.limit_status = ""
         self._update_send()
         if not busy:
             self.view.end_steps()
@@ -871,13 +883,15 @@ class ChatPanel(ComposerMixin, SidebarMixin, ApprovalsMixin, AttachmentsMixin, U
 
     def _finish_turn(self, ev: dict[str, Any]) -> None:
         interrupted = self.stopping and ev.get("is_error")
-        if ev.get("is_error") and not interrupted and (ev.get("text") or ev.get("errors")):
+        used_up = "limit" in ev and not interrupted
+        if ev.get("is_error") and not interrupted and not used_up and (ev.get("text") or ev.get("errors")):
             self._note(str(ev.get("text") or "; ".join(ev["errors"]))[:600], error=True)
         if interrupted:
             self._note("Stopped.")
         if self._working():          # queued messages follow
             return
         dt = time.time() - self.turn_started
+        asked = self._limit_messages() if used_up else self.in_turn
         self.in_turn = []
         if not ev.get("is_error"):
             self.unsent = []                       # signed in elsewhere and asked again: do not send it twice
@@ -894,7 +908,7 @@ class ChatPanel(ComposerMixin, SidebarMixin, ApprovalsMixin, AttachmentsMixin, U
             self._picture_after()
             self._quick_buttons()
         self.before_picture = None
-        if changed and not interrupted:
+        if changed and not interrupted and not used_up:
             self._ask_feedback()
         parts = [f"Done in {dt:.0f} s"]
         if self.turn_steps:
@@ -903,17 +917,18 @@ class ChatPanel(ComposerMixin, SidebarMixin, ApprovalsMixin, AttachmentsMixin, U
             parts.append(self.usage.turn_text())
         if self.mode() == "api_key" and ev.get("cost_usd"):
             parts.append(f"${ev['cost_usd']:.2f}")
-        if not interrupted and not getattr(self, "compacting", False):
+        if not interrupted and not used_up and not getattr(self, "compacting", False):
             self._append(look.footer(parts, self._theme()))
         self.status.setText("")                    # the line under the answer says it
         self.stopping = False
+        self._after_turn_limits(ev, bool(interrupted), asked)
         _save_history(self._hist_key(), self.view.toHtml())
         self._learn_auto_effort()
         if self.restart_after_turn:
             self.restart_after_turn = False
             self._close_session()
         QtCore.QTimer.singleShot(0, self.switch_document)  # catch up on a document switch during the turn
-        self._maybe_compact(bool(interrupted))
+        self._maybe_compact(bool(interrupted) or used_up)
 
     def _sub_starts_now(self) -> bool:
         """True for the first message of a prepared sub chat that will fork its main chat."""
@@ -982,6 +997,7 @@ class ChatPanel(ComposerMixin, SidebarMixin, ApprovalsMixin, AttachmentsMixin, U
         if self.perms:
             self.approve_bar.setVisible(self._bar_needed())
         if not self._working():
+            self._check_parked(now)
             return
         if gap > 5:          # the GUI thread was blocked: FreeCAD computed something, that is not a stall
             self.activity.alive(now)

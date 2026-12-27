@@ -50,6 +50,29 @@ for line in sys.stdin:
             message=dict(role="assistant", content=[dict(type="text", text=text)]))
         say(type="result", subtype="success", is_error=True, num_turns=1, result=text, session_id={fresh!r})
         continue
+    if msg["type"] == "user" and os.path.exists({got!r} + ".offline"):
+        say(type="system", subtype="init", session_id={fresh!r}, tools=[], mcp_servers=[], model="fake")
+        say(type="result", subtype="success", is_error=True, num_turns=1, session_id={fresh!r},
+            result="API Error: Connection error.")
+        continue
+    if msg["type"] == "user" and os.path.exists({got!r} + ".limit"):
+        with open({got!r} + ".limit") as f:
+            steps, reset = json.load(f)
+        info = dict(status="rejected", resetsAt=reset, rateLimitType="five_hour")
+        text = "You've hit your session limit \u00b7 resets 1pm"
+        say(type="system", subtype="init", session_id={fresh!r}, tools=[], mcp_servers=[], model="fake")
+        for i in range(steps):
+            say(type="assistant", message=dict(role="assistant", content=[
+                dict(type="tool_use", id="s" + str(i), name="Read", input=dict(file_path="a"))]))
+            say(type="user", message=dict(role="user", content=[
+                dict(type="tool_result", tool_use_id="s" + str(i), content="ok")]))
+        say(type="rate_limit_event", rate_limit_info=info)
+        say(type="assistant", error="rate_limit", api_error="usage_limit_reached",
+            api_error_params=dict(rate_limit_info=info),
+            message=dict(role="assistant", content=[dict(type="text", text=text)]))
+        say(type="result", subtype="success", is_error=True, num_turns=1, result=text, session_id={fresh!r},
+            api_error="usage_limit_reached")
+        continue
     if msg["type"] == "control_request":
         say(type="control_response", response=dict(subtype="success", request_id=msg["request_id"], response=dict()))
     elif msg["type"] == "user":
@@ -107,6 +130,7 @@ p.current_key = dock._doc_key()
     py(PANEL + f"""
 claude_process.find_claude = claude_process._real_find
 p._close_session()
+p._forget_parked({FRESH!r})
 p.lost_sessions.discard({LOST!r})           # or a second run would not try to resume it
 import os
 for sid in ({LOST!r}, {FRESH!r}, "sub-of-it"):
@@ -330,6 +354,113 @@ def test_a_refused_model_check_opens_the_popup_once(panel):
     assert "Claude Code refused" not in text and text.count("sign-in has expired") == 1
     py(PANEL + "p.signin.reject()")
     assert wait_for("p.signin is None")
+
+
+def use_up(panel, steps=0, reset=None):
+    """The plan is used up: the stand-in refuses after so many steps, as recorded from Claude Code."""
+    file = panel.with_name(panel.name + ".limit")
+    file.write_text(json.dumps([steps, int(reset or time.time() + 3600)]))
+    return file
+
+
+PARKED = f"p.parked.get({FRESH!r})"
+
+
+def test_a_used_up_plan_offers_to_go_on_and_does_so_after_the_reset(panel):
+    limit = use_up(panel)
+    py(PANEL + "p.send('make the roof flatter')")
+    assert wait_for(f"{PARKED} and not p._working()")
+    text = py(PANEL + "_result = p.transcript()")
+    assert "5-hour limit" in text and "Continue automatically" in text and "hit your session limit" not in text
+    assert not py(PANEL + f"_result = {PARKED}['auto']") and not panel.exists()
+    py(PANEL + f"p.view.open_link('resume:auto:{FRESH}')")
+    assert wait_for(f"{PARKED}['auto'] and 'continues' in p.status.text()")
+    limit.unlink()                                 # the plan is reset; the clock reaches the time
+    py(PANEL + f"{PARKED}['resets_at'] = 1.0\n{PARKED}['at'] = 1.0")
+    assert wait_for("'On it again.' in p.transcript() and not p._working()"), py(PANEL + "_result = p.transcript()")
+    messages = sent(panel)
+    assert len(messages) == 1 and "make the roof flatter" in messages[0]
+    assert py(PANEL + f"_result = {PARKED} is None and p.status.text() == ''")
+
+
+def test_a_limit_in_the_middle_of_an_answer_continues_it(panel):
+    limit = use_up(panel, steps=2)
+    py(PANEL + "p.send('make the roof flatter')")
+    assert wait_for(f"{PARKED} and not p._working()")
+    limit.unlink()
+    py(PANEL + f"p.view.open_link('resume:now:{FRESH}')")
+    assert wait_for("'On it again.' in p.transcript() and not p._working()")
+    messages = sent(panel)
+    assert len(messages) == 1 and "where you stopped" in messages[0] and "make the roof flatter" in messages[0]
+
+
+def test_going_on_too_early_waits_again_with_the_same_message(panel):
+    limit = use_up(panel)
+    py(PANEL + "p.send('make the roof flatter')")
+    assert wait_for(f"{PARKED} and not p._working()")
+    py(PANEL + f"p.view.open_link('resume:auto:{FRESH}')")
+    py(PANEL + f"{PARKED}['resets_at'] = 1.0\n{PARKED}['at'] = 1.0")
+    assert wait_for(f"{PARKED} and {PARKED}['tries'] == 1 and not p._working()")
+    assert py(PANEL + f"_result = {PARKED}['auto'] and len({PARKED}['messages'])") == 1
+    limit.unlink()
+    py(PANEL + "p.send('and add a door')")         # the user goes on: nothing is sent a second time
+    assert wait_for("'On it again.' in p.transcript() and not p._working()")
+    assert py(PANEL + f"_result = {PARKED} is None") and len(sent(panel)) == 1
+
+
+def test_a_waiting_chat_can_be_dropped(panel):
+    use_up(panel)
+    py(PANEL + "p.send('make the roof flatter')")
+    assert wait_for(f"{PARKED} and not p._working()")
+    py(PANEL + f"p.view.open_link('resume:drop:{FRESH}')")
+    assert wait_for(f"{PARKED} is None")
+    assert py(PANEL + f"_result = p.view.open_card('limit:{FRESH}') is None"), "no buttons any more"
+
+
+def test_no_network_right_after_waking_up_does_not_lose_the_message(panel):
+    limit = use_up(panel)
+    py(PANEL + "p.send('make the roof flatter')")
+    assert wait_for(f"{PARKED} and not p._working()")
+    limit.unlink()
+    offline = panel.with_name(panel.name + ".offline")
+    offline.write_text("")
+    py(PANEL + f"{PARKED}.update(auto=True, resets_at=1.0, at=1.0)")
+    assert wait_for(f"{PARKED} and {PARKED}['tries'] == 1 and not p._working()")
+    assert py(PANEL + f"_result = {PARKED}['auto'] and {PARKED}['resets_at'] == 1.0")
+    offline.unlink()
+    py(PANEL + f"{PARKED}['at'] = 1.0")
+    assert wait_for("'On it again.' in p.transcript() and not p._working()")
+    messages = sent(panel)
+    assert len(messages) == 1 and "make the roof flatter" in messages[0]
+
+
+def test_a_limit_while_a_sub_chat_is_prepared_keeps_its_first_message(panel):
+    limit = use_up(panel)
+    py(PANEL + "p.compacting = True\np._after_compact = ('add a chimney', [])\np.send('/compact Keep it', echo=False)")
+    assert wait_for(f"{PARKED} and not p._working()")
+    limit.unlink()
+    py(PANEL + f"p.view.open_link('resume:now:{FRESH}')")
+    assert wait_for("'On it again.' in p.transcript() and not p._working()")
+    messages = sent(panel)
+    assert len(messages) == 1 and "add a chimney" in messages[0] and "/compact" not in messages[0]
+
+
+def test_a_waiting_chat_does_not_start_while_another_model_is_in_front(panel):
+    limit = use_up(panel)
+    py(PANEL + "p.send('make the roof flatter')")
+    assert wait_for(f"{PARKED} and not p._working()")
+    py(PANEL + f"p.view.open_link('resume:auto:{FRESH}')")
+    limit.unlink()
+    client.call("document", {"action": "new", "name": "PanelOther"})
+    try:
+        assert wait_for("p.current_key == dock._doc_key() and 'PanelOther' == dock.App.ActiveDocument.Name")
+        py(PANEL + f"{PARKED}['resets_at'] = 1.0\n{PARKED}['at'] = 1.0")
+        assert wait_for("'usage limit has been reset' in p.transcript()")
+        time.sleep(1.5)
+        assert not panel.exists() and py(PANEL + f"_result = {PARKED} is not None")
+    finally:
+        client.call("document", {"action": "close", "name": "PanelOther", "force": True})
+    assert wait_for("'On it again.' in p.transcript() and not p._working()"), "it goes on once its model is in front"
 
 
 def test_before_and_after_pictures_and_buttons(panel):

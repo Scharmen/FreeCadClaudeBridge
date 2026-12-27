@@ -58,6 +58,7 @@ The setup window checks what is missing, offers to install it, then adds the `fr
 - **From pictures:** drop a photo or sketch into the chat; Claude can trace it, turn it into a relief, or compare the model against it.
 - **See what changed:** after an answer that changed the model, the chat shows it before and after with the changes outlined, and buttons to export or check it without Claude.
 - **Model, effort, permissions** above the chat; hover over any control for what it does. The header shows your plan and usage.
+- **Plan used up?** The chat says which limit it was and when it resets, keeps your message, and offers to continue automatically after the reset. FreeCAD has to stay open with the model in front.
 - **In Claude Code:** just ask; the `freecad` tools talk to the running FreeCAD.
 
 ![The chat with pictures of the car before and after its rims changed colour, and the buttons Export 3MF, Only the selected part and Check print](docs/images/panel-before-after.png)

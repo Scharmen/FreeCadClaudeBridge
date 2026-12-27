@@ -592,6 +592,7 @@ class SidebarMixin:
         except OSError:
             pass
         self.store.remove(self.current_key, item["id"])
+        self._forget_parked(item["id"])
         self._render_active()
 
     def open_in_desktop(self) -> None:
