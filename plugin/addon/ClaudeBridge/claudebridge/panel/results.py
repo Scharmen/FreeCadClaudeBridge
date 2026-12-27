@@ -16,6 +16,7 @@ import FreeCADGui as Gui
 from PySide import QtCore, QtGui, QtWidgets
 
 from ..bridge import paths, projects, settings
+from ..printkit import running
 from . import debuglog, look, sources, updates, window
 from .common import _when
 
@@ -203,7 +204,7 @@ class ResultsMixin:
         if name not in App.listDocuments():
             self._note("This model is no longer open.", error=True)
             return
-        if self.quick_job is not None:
+        if self.quick_job is not None or running.active():
             self._note("The last export or check is still running.")
             return
         if executor is not None and executor.busy:
@@ -221,12 +222,13 @@ class ResultsMixin:
             debuglog.log("quick_failed", what=what, error=repr(e))
             self._note(f"That did not work: {e}", error=True)
 
-    def _run_quick(self, command: list[str], env: Any, label: str, done: Any) -> None:
+    def _run_quick(self, command: list[str], env: Any, label: str, done: Any, progress: str = "") -> None:
         proc = QtCore.QProcess(self)
         proc.setProcessEnvironment(env)
         proc.setProcessChannelMode(QtCore.QProcess.MergedChannels)
         proc.setStandardInputFile(QtCore.QProcess.nullDevice())
         started = time.time()
+        shown = running.begin(label, proc.kill, progress)      # the strip above the text field
 
         def finished(*_: Any) -> None:
             if self.quick_job is not proc:
@@ -235,8 +237,11 @@ class ResultsMixin:
             self.status.setText("")
             debuglog.log("quick", what=label, seconds=round(time.time() - started, 1))
             try:
-                done(output)
+                if shown.state != "stopped":
+                    done(output)
+                    shown.end(True)
             except Exception as e:  # noqa: BLE001
+                shown.end(False, str(e))
                 debuglog.log("quick_failed", what=label, error=repr(e), output=output[-600:])
                 self._note(f"{label} failed: {e}", error=True)
             self.quick_job = None
@@ -246,6 +251,7 @@ class ResultsMixin:
             if err == QtCore.QProcess.FailedToStart:       # "finished" never comes then
                 self.quick_job = None
                 self.status.setText("")
+                shown.end(False, proc.errorString())
                 self._note(f"{label} could not start: {proc.errorString()}", error=True)
 
         proc.finished.connect(finished)
@@ -295,7 +301,8 @@ class ResultsMixin:
                 shutil.rmtree(job["work"], ignore_errors=True)
             self._append(look.files_table([target], self._theme(), _browser()))
 
-        self._run_quick([*dialog._freecadcmd(), job["script"]], dialog._environment(), "Exporting 3MF", done)
+        self._run_quick([*dialog._freecadcmd(), job["script"]], dialog._environment(),
+                        f"Exporting {label} as 3MF", done, os.path.join(job["work"], running.FILE))
 
     def _quick_check(self, doc: Any) -> None:
         from .claude_process import child_env

@@ -23,6 +23,7 @@ from .common import CUT_KEEPS, THIN_SHARE, Item, Piece, V, _bbox_near, _safe_nam
 from .joints import _apply_cuts, _apply_joints, _bridge, _drop_dust, _join, _loose, _plugs, _take
 from .moving import _plan_moving
 from .pieces import _centre, _cut_to_bed, _make_pieces, _merge_thin, _overhang, _thickness, _touching
+from .running import Writer, steps_for
 from .writers import _best_pose, _closed, _connector_plate, _matrix, _mesh, _together, _triangles, _whole, _write_stl
 
 
@@ -85,20 +86,24 @@ def run(path: str, options: dict[str, Any], out_dir: str) -> dict[str, Any]:
                               "plan_only": plan_only,
                               "order": [], "warnings": warn, "dowels": {"count": 0, "file": None, "d": lim["dowel_d"]},
                               "axles": {"count": 0, "file": None}, "limits": lim}
+    at = Writer(str(options.get("progress") or ""), steps_for(options))
+    at("read")
     doc = App.openDocument(path)
     try:
         items = _load(doc, options["colors"])
         if not items:
             raise ValueError("nothing to print")
         _step(f"{len(items)} objects")
+        at("clean")
         _clean_overlaps(items, warn, lang)
         _step("overlaps cleaned")
         if options.get("whole", True) and not plan_only:
+            at("whole")
             report["whole"] = _whole(items, printer, name, out_dir, folders["whole"], lang)
             report["together"] = _together(items, options, lim, folders["whole"], folders["joints"], out_dir, warn, lang)
             _step("whole model written")
         if options.get("split", True):
-            _split(items, options, report, lim, folders, out_dir, warn, lang)
+            _split(items, options, report, lim, folders, out_dir, warn, lang, at)
     finally:
         App.closeDocument(doc.Name)
     report["report"] = "report.json"
@@ -170,9 +175,10 @@ def _box_volume(unit: list[Piece]) -> float:
     return box.XLength * box.YLength * box.ZLength
 
 def _split(items: list[Item], options: dict[str, Any], report: dict[str, Any], lim: dict[str, float],
-           folders: dict[str, str], out_dir: str, warn: list[str], lang: str) -> None:
+           folders: dict[str, str], out_dir: str, warn: list[str], lang: str, at: Any) -> None:
     printer = options["printer"]
     slots, bed = int(printer["slots"]), printer["bed"]
+    at("group")
     room = [bed[0] - 2 * plan.MARGIN, bed[1] - 2 * plan.MARGIN, bed[2]]      # what a plate really holds
     plan_only = bool(options.get("plan_only"))
     moving = list(options.get("moving") or [])
@@ -236,7 +242,8 @@ def _split(items: list[Item], options: dict[str, Any], report: dict[str, Any], l
               if by_id[a].unit != by_id[b].unit}
     volume = {uid: _box_volume(u) for uid, u in unit.items()}
     found = []
-    for a, b in (sorted(t, key=lambda i: (volume[i], i)) for t in beside):       # the smaller print gets the peg
+    for n, (a, b) in enumerate(sorted(t, key=lambda i: (volume[i], i)) for t in beside):   # the smaller gets the peg
+        at("joints", n, len(beside))
         found.append(_join(a, b, unit, touching, options.get("join", "glue"), lim, lang, warn))
     order: list[str] = []
     joints: list[dict[str, Any]] = []
@@ -259,6 +266,7 @@ def _split(items: list[Item], options: dict[str, Any], report: dict[str, Any], l
             near_by = _bridge(uid, sorted(part_order[:part_order.index(uid)], key=lambda i: -volume[i]), unit, lim)
             joints.append(_take(near_by, lengths, pending) if near_by else _loose(uid, unit, lang))
     _step(f"{len(joints)} joints")
+    at("cut")
     _apply_cuts(pieces, warn, lang)
     _apply_joints(pending, lang)
     _drop_dust(pieces)
@@ -275,7 +283,8 @@ def _split(items: list[Item], options: dict[str, Any], report: dict[str, Any], l
     posed: dict[str, dict[str, Any]] = {}
     size: dict[str, tuple[float, float, float]] = {}
     info: dict[str, dict[str, Any]] = {}
-    for uid, members in unit.items():
+    for n, (uid, members) in enumerate(unit.items()):
+        at("lay", n, len(unit))
         meshes = {p.id: _mesh(p.shape, fine) if p.shape is not None else p.mesh.copy() for p in members}
         both = Mesh.Mesh()
         for p in members:
@@ -299,6 +308,7 @@ def _split(items: list[Item], options: dict[str, Any], report: dict[str, Any], l
                      "moving": members[0].rotor is not None, "support": bool(support), "plate": None, "file": None,
                      **plan.color_layers([(p.color, meshes[p.id].BoundBox.ZMin, meshes[p.id].BoundBox.ZMax) for p in members])}
     _step("prints laid on the bed")
+    at("files")
     number = 0
     for group in plan.plate_groups({uid: info[uid]["colors"] for uid in order}, slots):
         palette = list(dict.fromkeys(c for uid in group for c in info[uid]["colors"]))

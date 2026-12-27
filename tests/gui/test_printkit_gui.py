@@ -263,9 +263,44 @@ def test_freecad_stays_free_while_claude_makes_the_print_files(tmp_path):
         with pytest.raises(client.BridgeError, match="still running"):
             call("print_export", doc=DOC, mode="plan")
         assert not got
+        strip = """
+from claudebridge.panel import dock
+p = dock.ensure_panel(); p._show_export()
+_result = [not p.export_bar.isHidden(), p.export_title.text(), p.export_step.text(), p.export_end.text()]
+"""
+        shown = py(strip)
+        assert shown[0] and "3D print export" in shown[1] and shown[2] and shown[3] == "Cancel"
     finally:
         t.join(300)
     assert got[0]["prints"] and got[0]["guide"] and py(running) == []
+    shown = py(strip)
+    assert "Finished" in shown[2] and "parts" in shown[2] and shown[3] == "Close"
+    assert py("p = dock.ensure_panel(); p.export_end.click(); _result = p.export_bar.isHidden()")
+
+
+def test_cancel_in_the_chat_ends_claudes_export_and_claude_hears_why(tmp_path):
+    import threading
+    import time
+
+    got = []
+
+    def export():
+        try:
+            call("print_export", timeout_s=300, doc=DOC, mode="split", folder=str(tmp_path / "kit"))
+        except client.BridgeError as e:
+            got.append(str(e))
+
+    t = threading.Thread(target=export)
+    t.start()
+    end = time.monotonic() + 20
+    while not py("from claudebridge.printkit import running\n_result = len(running.active())"):
+        assert time.monotonic() < end
+        time.sleep(0.05)
+    py("from claudebridge.panel import dock\np = dock.ensure_panel(); p._show_export(); p.export_end.click()")
+    t.join(20)
+    assert got and "cancelled the export" in got[0]
+    assert "Stopped" in py("p._show_export(); _result = p.export_step.text()")
+    py("p.export_end.click()")
 
 
 def test_an_export_nobody_waits_for_is_stopped(tmp_path):

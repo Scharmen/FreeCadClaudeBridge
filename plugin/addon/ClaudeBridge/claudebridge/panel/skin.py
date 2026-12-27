@@ -38,6 +38,8 @@ QPushButton#pill, QPushButton#main {{ min-width: 0; min-height: 0; margin: 0; pa
     border-radius: 8px; font-weight: normal; }}
 QPushButton#pill {{ background: transparent; border: 1px solid {t['line']}; color: {t['text']}; }}
 QPushButton#pill:hover {{ background: {t['hover']}; }}
+QProgressBar {{ background: {t['line']}; border: none; border-radius: 2px; min-height: 4px; max-height: 4px; }}
+QProgressBar::chunk {{ background: {t['accent']}; border-radius: 2px; }}
 QPushButton#main {{ background: {t['text']}; border: 1px solid {t['text']}; color: {t['page']}; }}
 QPushButton#main:hover {{ background: {t['muted']}; border-color: {t['muted']}; }}
 QToolButton#send {{ background: {t['accent']}; border: none; border-radius: 15px; margin: 0; padding: 0;

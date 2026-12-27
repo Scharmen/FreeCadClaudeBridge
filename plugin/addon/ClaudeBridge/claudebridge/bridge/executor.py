@@ -43,7 +43,7 @@ class Later:
     def __init__(self, proc: Any, then: Callable[[], dict[str, Any]], cleanup: Callable[[], None]) -> None:
         self.proc, self.then, self.cleanup = proc, then, cleanup
         self.op, self.args, self.fut, self.started, self.deadline = "", {}, None, 0.0, 0.0
-        self.abandoned = False
+        self.abandoned = ""               # why nobody needs the result any more
 
 
 class Executor(QtCore.QObject):
@@ -104,7 +104,7 @@ class Executor(QtCore.QObject):
             fut.cancel()  # skip it if it hasn't started yet
             for job in list(self.later):
                 if job.fut is fut:
-                    job.abandoned = True
+                    job.abandoned = job.abandoned or "nobody waits for the result any more"
             return {"ok": False, "error": protocol.error(
                 protocol.TIMEOUT, f"no result after {timeout:.0f} s; a running C++ operation may still finish")}
 
@@ -207,7 +207,7 @@ class Executor(QtCore.QObject):
             self.journal.claude_active = True
             try:
                 if job.abandoned:
-                    raise OpError(protocol.TIMEOUT, "stopped, nobody waits for the result any more")
+                    raise OpError(protocol.TIMEOUT, f"stopped: {job.abandoned}")
                 resp = {"ok": True, "result": job.then()}
             except OpError as e:
                 resp = {"ok": False, "error": protocol.error(e.code, e.message, e.traceback)}
@@ -225,10 +225,11 @@ class Executor(QtCore.QObject):
         if not self.later:
             self._poll.stop()
 
-    def abandon(self, op: str) -> None:
-        """The user stopped Claude: end this job (the result says so)."""
+    def abandon(self, op: str, why: str) -> None:
+        """The user stopped it: end this job; the result says why."""
         for job in self.later:
-            job.abandoned = job.abandoned or job.op == op
+            if job.op == op:
+                job.abandoned = job.abandoned or why
 
     def stop_later(self) -> None:
         """FreeCAD ends: its jobs in other processes end too."""

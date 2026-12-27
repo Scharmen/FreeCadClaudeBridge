@@ -6,6 +6,7 @@
 - The 3D print export shows what most people need: the printer, what to make and where to save it. The printer's data can be edited under "Own printer" only, how the kit is assembled appears with the kit, moving parts are buttons to click on or off, and rare choices are under **More options**. Folder and **Create** stay in view at the bottom.
 - Sign-in, files of a model, API key, rename, delete and the messages of the Claude menu have the same look, light and dark. None of them stops Claude's work in FreeCAD while it is open any more.
 - The chat no longer looks frozen while Claude makes the print files: FreeCAD used to wait for them, up to several minutes in which no click worked. Now you can go on working, and Stop ends the export too.
+- A running export is always visible: a strip above the text field names it and shows the step, how far it is and how long it has been running, with **Cancel**. It shows exports started by Claude, by the 3D print window and by the export buttons, and the print check. When the print files are done, the strip offers their folder; if an export fails, it says why. The 3D print window shows the same steps.
 - While another step of Claude holds FreeCAD, the status line says that your clicks count once the step is done. Claude is told to split steps over 10 seconds, and hears about each one that took too long.
 
 ## 1.29.0 – continues when your Claude plan is reset

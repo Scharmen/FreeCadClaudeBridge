@@ -14,7 +14,7 @@ from PySide import QtCore, QtGui, QtWidgets
 from ..bridge import childenv
 from ..panel import icons, window
 from ..panel.chat_view import Flow
-from . import guide, plan
+from . import guide, plan, running
 
 PARAMS = "User parameter:BaseApp/Preferences/Mod/ClaudeBridge/PrintExport"
 SCRIPT = """\
@@ -104,6 +104,10 @@ class PrintDialog(window.Window):
         self.items = collect(doc)
         self.params = App.ParamGet(PARAMS)
         self.proc: Any = None
+        self.shown: Any = None                     # this export for the strip in the chat
+        self.ticker = QtCore.QTimer(self)
+        self.ticker.setInterval(500)
+        self.ticker.timeout.connect(self._tick)
         self.job: dict[str, str] = {}
         lay = QtWidgets.QVBoxLayout(self)
         lay.setContentsMargins(0, 0, 0, 0)
@@ -331,6 +335,9 @@ class PrintDialog(window.Window):
         if not self.items:
             self._say(self.t["no_objects"])
             return
+        if running.active():
+            self._say(self.t["other"], error=True)
+            return
         options = self.options()
         self.params.SetString("Printer", self.printer.currentText())
         self.params.SetString("Join", options["join"])
@@ -345,13 +352,41 @@ class PrintDialog(window.Window):
         self.proc.setProcessChannelMode(QtCore.QProcess.MergedChannels)
         self.proc.finished.connect(self._finished)
         command = _freecadcmd()
+        self.shown = running.begin(f"3D print export: {self.doc.Label}", self.proc.kill,
+                                   os.path.join(self.job["work"], running.FILE), keep=True)
+        self.proc.errorOccurred.connect(self._not_started)
         self.proc.start(command[0], [*command[1:], self.job["script"]])
+        self.bar.setRange(0, 1000)
+        self.ticker.start()
 
-    def _finished(self, *_args: Any) -> None:
+    def _tick(self) -> None:
+        step = running.read(self.shown.progress)
+        self._say(running.words(step, self.lang))
+        self.bar.setValue(max(15, round(1000 * running.share(step))))
+
+    def _not_started(self, err: Any) -> None:
+        if err == QtCore.QProcess.FailedToStart:           # "finished" never comes then
+            self._ended()
+            self.shown.end(False, self.proc.errorString())
+            self._say(f"{self.t['failed_t']} {self.proc.errorString()}", error=True)
+
+    def _ended(self) -> None:
+        self.ticker.stop()
         self.bar.hide()
         self.start_btn.setEnabled(True)
+
+    def _finished(self, *_args: Any) -> None:
+        self._ended()
         output = bytes(self.proc.readAll()).decode("utf-8", "replace")
-        result = finish(self.job, output)
+        if self.shown.state == "stopped":
+            self._say(self.t["stopped"])
+            return
+        try:
+            result = finish(self.job, output)
+        except Exception as e:  # noqa: BLE001 - shown to the user, with the reason
+            result = {"ok": False, "why": str(e)}
+        self.shown.end(result["ok"], f"{result['pieces']} parts, with guide" if result["ok"] else result["why"],
+                       self.folder.text())
         if result["ok"]:
             self._say(self.t["done"].format(n=result["pieces"], path=self.folder.text()))
             self.open_btn.show()
@@ -387,7 +422,7 @@ def prepare(doc: Any, options: dict[str, Any], folder: str) -> dict[str, str]:
     doc.saveCopy(copy)
     opts = os.path.join(work, "options.json")
     with open(opts, "w", encoding="utf-8") as f:
-        json.dump(options, f)
+        json.dump({**options, "progress": os.path.join(work, running.FILE)}, f)
     addon_dir = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
     script = os.path.join(work, "run.py")
     with open(script, "w", encoding="utf-8") as f:

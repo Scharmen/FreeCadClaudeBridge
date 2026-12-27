@@ -322,7 +322,7 @@ def print_export(args: dict[str, Any], ex: Any) -> dict[str, Any]:
     """The 3D print export behind the panel's button, for Claude: coloured 3MF and STL of the whole model,
     moving parts apart, a kit of multi-colour prints when split, and the PDF guide; mode 'plan' returns the kit
     as numbers without writing files. Works on a saved copy."""
-    from ..printkit import dialog, plan
+    from ..printkit import dialog, plan, running
     from .ops import project_folder
 
     doc = _doc(args.get("doc"))
@@ -338,15 +338,23 @@ def print_export(args: dict[str, Any], ex: Any) -> dict[str, Any]:
                                  "de" if args.get("lang") == "de" else "en", bool(args.get("merge_colours")))
     if not options["colors"]:
         raise OpError(protocol.INVALID_ARGS, "nothing visible to print: show the solids or meshes to export")
-    if any(job.op == "print_export" for job in ex.later):
-        raise OpError(protocol.GUI_BUSY, "another print export is still running; wait for its result")
+    if running.active():
+        raise OpError(protocol.GUI_BUSY, "another export is still running; wait for its result")
     scratch = tempfile.mkdtemp(prefix="kit-plan-") if mode == "plan" else None
     target = str(args.get("folder") or os.path.join(project_folder(doc), "print"))
     folder = scratch or os.path.abspath(os.path.expanduser(target))
     options["plan_only"] = mode == "plan"
     proc, job = dialog.start_export(doc, options, folder)            # the document is not needed from here on
 
+    later: list[Any] = []
+    shown = running.begin(f"{'Kit plan' if scratch else '3D print export'}: {doc.Label}",
+                          lambda: ex.abandon("print_export", "the user cancelled the export in the chat panel"),
+                          os.path.join(job["work"], running.FILE), keep=not scratch)
+
     def cleanup() -> None:
+        if later[0].abandoned:
+            shown.cancel()
+        shown.end(False, "It took too long.")
         for path in (job["work"], scratch):
             if path:
                 shutil.rmtree(path, ignore_errors=True)
@@ -355,7 +363,9 @@ def print_export(args: dict[str, Any], ex: Any) -> dict[str, Any]:
         result = dialog.finish_export(job)
         if not result.get("ok"):
             what = "kit plan" if scratch else "print export"
+            shown.end(False, str(result.get("why") or ""))
             raise OpError(protocol.INTERNAL, f"the {what} failed: {result.get('why')}")
+        shown.end(True, f"{result['pieces']} parts, with guide", folder)
         if scratch:
             report = result["report"]
             return {"printer": printer[0], "mode": mode, "slots": printer[1]["slots"], **report["kit"],
@@ -378,4 +388,5 @@ def print_export(args: dict[str, Any], ex: Any) -> dict[str, Any]:
                 "warnings": [str(w)[:200] for w in report.get("warnings") or []][:10],
                 "guide": os.path.basename(result["guide"])}
 
-    return Later(proc, then, cleanup)
+    later.append(Later(proc, then, cleanup))
+    return later[0]

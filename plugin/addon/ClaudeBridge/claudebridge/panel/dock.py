@@ -35,6 +35,7 @@ from .common import (
     context_line,
 )
 from .composer import PLACEHOLDER, ComposerMixin
+from .exporting import ExportMixin
 from .results import ResultsMixin
 from .resuming import ResumeMixin
 from .saving import SavingMixin
@@ -53,7 +54,7 @@ from .widgets import _ActiveDocWatcher
 
 
 class ChatPanel(ComposerMixin, SidebarMixin, ApprovalsMixin, AttachmentsMixin, UpdatesMixin, SignInMixin, SavingMixin,
-                ResultsMixin, ResumeMixin,
+                ResultsMixin, ResumeMixin, ExportMixin,
                 QtWidgets.QDockWidget):
     def __init__(self, parent: Any = None) -> None:
         super().__init__("Claude", parent)
@@ -136,6 +137,7 @@ class ChatPanel(ComposerMixin, SidebarMixin, ApprovalsMixin, AttachmentsMixin, U
         below = QtWidgets.QVBoxLayout()
         below.setContentsMargins(10, 4, 10, 10)
         below.setSpacing(6)
+        below.addWidget(self._build_export_bar())
         self.approve_bar = QtWidgets.QFrame()
         self.approve_bar.setObjectName("card")
         bar = QtWidgets.QHBoxLayout(self.approve_bar)
@@ -617,7 +619,8 @@ class ChatPanel(ComposerMixin, SidebarMixin, ApprovalsMixin, AttachmentsMixin, U
             self.status.setText("Stopping…")
             ex = _executor()
             if ex is not None and self.activity.runs("print_export"):
-                ex.abandon("print_export")             # runs in another process, which knows nothing of the stop
+                # runs in another process, which knows nothing of the stop
+                ex.abandon("print_export", "the user stopped Claude")
             self.session.interrupt()
 
     def _begin_turn(self) -> None:
@@ -1002,6 +1005,7 @@ class ChatPanel(ComposerMixin, SidebarMixin, ApprovalsMixin, AttachmentsMixin, U
         gap = now - getattr(self, "_last_tick", now)
         self._last_tick = now
         self._follow_theme()
+        self._show_export()
         if self.perms:
             self.approve_bar.setVisible(self._bar_needed())
         if not self._working():
