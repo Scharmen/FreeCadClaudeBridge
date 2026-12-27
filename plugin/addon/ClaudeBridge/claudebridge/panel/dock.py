@@ -615,6 +615,9 @@ class ChatPanel(ComposerMixin, SidebarMixin, ApprovalsMixin, AttachmentsMixin, U
             debuglog.log("stop", activity=self.activity.phase)
             self.stopping = True
             self.status.setText("Stopping…")
+            ex = _executor()
+            if ex is not None and self.activity.runs("print_export"):
+                ex.abandon("print_export")             # runs in another process, which knows nothing of the stop
             self.session.interrupt()
 
     def _begin_turn(self) -> None:
@@ -1008,13 +1011,14 @@ class ChatPanel(ComposerMixin, SidebarMixin, ApprovalsMixin, AttachmentsMixin, U
             self.activity.alive(now)
         self.spin = (self.spin + 1) % 4
         text = self.activity.describe(now)
+        ex = _executor()
         if text and not self.perms:
-            self.status.setText(text + "." * self.spin)
+            busy = activity.held(getattr(ex, "current_op", ""), time.monotonic() - getattr(ex, "op_started", 0.0))
+            self.status.setText(busy or text + "." * self.spin)
         from ..bridge import paths as bpaths
         from ..bridge import settings as bsettings
 
         limit = bsettings.load(bpaths.bridge_dir())["chat.stall_seconds"]
-        ex = _executor()
         note = self.activity.long_thinking(now, activity.LONG_THINKING_SECONDS)
         if note:
             debuglog.log("long_thinking", note=note)

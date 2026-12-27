@@ -441,22 +441,18 @@ def options_for(doc: Any, printer: tuple[str, dict[str, Any]], split: bool, join
                         "slots": preset["slots"], "process": preset["process"]}}
 
 
-def export_responsive(doc: Any, options: dict[str, Any], folder: str, pump: Any) -> dict[str, Any]:
-    """Like export_now, but FreeCAD keeps drawing while the job runs in freecadcmd."""
+def start_export(doc: Any, options: dict[str, Any], folder: str) -> tuple[Any, dict[str, str]]:
+    """Start the job in freecadcmd and do not wait for it: (process, job for finish_export)."""
     import subprocess
-    import time
 
     job = prepare(doc, options, folder)
     with open(os.path.join(job["work"], "out.txt"), "w", encoding="utf-8") as log:
         proc = subprocess.Popen([*_freecadcmd(), job["script"]], stdout=log, stderr=subprocess.STDOUT,
                                 env=_clean(), stdin=subprocess.DEVNULL, cwd=job["work"])
-        started = time.monotonic()
-        while proc.poll() is None:
-            if time.monotonic() - started > 900:
-                proc.kill()
-                break
-            pump()
-            time.sleep(0.05)
+    return proc, job
+
+
+def finish_export(job: dict[str, str]) -> dict[str, Any]:
     with open(os.path.join(job["work"], "out.txt"), encoding="utf-8", errors="replace") as f:
         return finish(job, f.read())
 

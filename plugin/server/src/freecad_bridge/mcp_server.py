@@ -229,7 +229,7 @@ async def run_python(code: str, doc: str | None = None, transaction: str | None 
     exception). Persistent namespace (your helpers stay defined) with App, Gui, FreeCAD,
     FreeCADGui, Part, Sketcher, doc, Vector, Placement, Rotation. Set `_result` to return a
     value. Returns _result, stdout, stderr, changes and errors (objects in error state).
-    Pure-Python loops stop at timeout_s; heavy geometry belongs in run_headless.
+    It blocks the user's clicks: keep calls under 10 s, heavy geometry goes to run_headless.
     snapshot=true saves a copy of the document first (for risky changes)."""
     remember_code(code)
     return await _call("run_python", {"code": code, "doc": doc, "transaction": transaction,

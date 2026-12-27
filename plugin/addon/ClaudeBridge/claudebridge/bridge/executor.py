@@ -11,6 +11,7 @@ import os
 import threading
 import time
 import traceback
+from collections.abc import Callable
 from concurrent.futures import Future
 from concurrent.futures import TimeoutError as FutureTimeout
 from typing import Any
@@ -35,6 +36,16 @@ class OpError(Exception):
         self.extra = extra or {}
 
 
+class Later:
+    """What an operation returns when the rest happens in another process: FreeCAD is free for the user meanwhile,
+    and `then` makes the result in the GUI thread once the process has ended. `cleanup` runs in every case."""
+
+    def __init__(self, proc: Any, then: Callable[[], dict[str, Any]], cleanup: Callable[[], None]) -> None:
+        self.proc, self.then, self.cleanup = proc, then, cleanup
+        self.op, self.args, self.fut, self.started, self.deadline = "", {}, None, 0.0, 0.0
+        self.abandoned = False
+
+
 class Executor(QtCore.QObject):
     request = QtCore.Signal(object)
 
@@ -44,6 +55,11 @@ class Executor(QtCore.QObject):
         self._busy = threading.Event()
         self.namespace: dict[str, Any] = {}
         self.current_op = ""
+        self.op_started = 0.0
+        self.later: list[Later] = []
+        self._poll = QtCore.QTimer(self)
+        self._poll.setInterval(150)
+        self._poll.timeout.connect(self._finish_later)
         self._last_snapshot: dict[str, float] = {}
         self.saved_in_steps: set[str] = set()     # saved by Claude since the last safety copy
         self.request.connect(self._run, QtCore.Qt.QueuedConnection)
@@ -67,8 +83,10 @@ class Executor(QtCore.QObject):
     def busy(self) -> bool:
         return self._busy.is_set()
 
-    def submit(self, op: str, args: dict[str, Any], timeout: float) -> dict[str, Any]:
-        """Called from the listener thread. Returns a response dict without `id`."""
+    def submit(self, op: str, args: dict[str, Any], timeout: float,
+               gone: Callable[[], bool] | None = None) -> dict[str, Any]:
+        """Called from the listener thread. Returns a response dict without `id`. gone() tells that nobody waits
+        for the answer any more (Claude was stopped): a job in another process is ended then."""
         if op not in self.ops.OPS:
             return {"ok": False, "error": protocol.error(protocol.NOT_FOUND, f"unknown operation '{op}'")}
         if not self._slot.acquire(timeout=min(BUSY_WAIT_S, timeout)):
@@ -76,10 +94,17 @@ class Executor(QtCore.QObject):
                 protocol.GUI_BUSY, "FreeCAD's GUI thread is still working on an earlier call")}
         fut: Future = Future()
         self.request.emit((op, {**args, "_timeout": timeout}, fut))
-        try:
-            return fut.result(timeout=timeout)
-        except FutureTimeout:
+        end = time.monotonic() + timeout
+        while True:
+            try:
+                return fut.result(timeout=min(1.0, max(0.0, end - time.monotonic())))
+            except FutureTimeout:
+                if time.monotonic() < end and not (gone and gone()):
+                    continue
             fut.cancel()  # skip it if it hasn't started yet
+            for job in list(self.later):
+                if job.fut is fut:
+                    job.abandoned = True
             return {"ok": False, "error": protocol.error(
                 protocol.TIMEOUT, f"no result after {timeout:.0f} s; a running C++ operation may still finish")}
 
@@ -126,7 +151,7 @@ class Executor(QtCore.QObject):
             if not fut.set_running_or_notify_cancel():
                 guarded = False
                 return
-            self.current_op = op
+            self.current_op, self.op_started = op, started
             if guarded:
                 doc = self._target_doc(args)
                 if op in SAFETY_OPS:
@@ -134,7 +159,14 @@ class Executor(QtCore.QObject):
                 detail = args.get("code") or args.get("command") or args.get("path") or ""
                 crashguard.mark_start(paths.bridge_dir(), os.getpid(), op, doc.Name if doc else None, str(detail))
             try:
-                resp = {"ok": True, "result": self.ops.OPS[op](args, self)}
+                result = self.ops.OPS[op](args, self)
+                if isinstance(result, Later):
+                    result.op, result.args, result.fut, result.started = op, args, fut, started
+                    result.deadline = started + float(args.get("_timeout") or 900)
+                    self.later.append(result)
+                    self._poll.start()
+                else:
+                    resp = {"ok": True, "result": result}
             except OpError as e:
                 err = protocol.error(e.code, e.message, e.traceback)
                 err.update(e.extra)
@@ -147,12 +179,63 @@ class Executor(QtCore.QObject):
                 crashguard.mark_done(paths.bridge_dir(), os.getpid())
             self.current_op = ""
             if resp and op != "status_gui":
-                err = resp.get("error") or {}
-                audit.record("call", op=op, args=audit.call_args(args), ok=resp["ok"],
-                             ms=round((time.monotonic() - started) * 1000), error=err.get("code"),
-                             message=err.get("message"))
+                self._record(op, args, resp, started)
             self.journal.claude_active = False
             self._busy.clear()
             self._slot.release()
             if resp:                      # last: whoever gets the answer finds FreeCAD free again
                 fut.set_result(resp)
+
+    @staticmethod
+    def _record(op: str, args: dict[str, Any], resp: dict[str, Any], started: float) -> None:
+        err = resp.get("error") or {}
+        audit.record("call", op=op, args=audit.call_args(args), ok=resp["ok"],
+                     ms=round((time.monotonic() - started) * 1000), error=err.get("code"), message=err.get("message"))
+
+    def _finish_later(self) -> None:
+        """Every 150 ms while a job runs elsewhere: end it when nobody waits, make its result when it is done."""
+        for job in list(self.later):
+            if job.proc.poll() is None:
+                if job.abandoned or time.monotonic() > job.deadline:
+                    job.proc.kill()
+                continue
+            if not self._slot.acquire(blocking=False):        # in the middle of another call: next time
+                return
+            self.later.remove(job)
+            self._busy.set()
+            self.current_op, self.op_started = job.op, time.monotonic()
+            self.journal.claude_active = True
+            try:
+                if job.abandoned:
+                    raise OpError(protocol.TIMEOUT, "stopped, nobody waits for the result any more")
+                resp = {"ok": True, "result": job.then()}
+            except OpError as e:
+                resp = {"ok": False, "error": protocol.error(e.code, e.message, e.traceback)}
+            except Exception as e:  # bug in the bridge itself
+                resp = {"ok": False, "error": protocol.error(
+                    protocol.INTERNAL, f"{type(e).__name__}: {e}", traceback.format_exc())}
+            finally:
+                job.cleanup()
+                self.current_op = ""
+                self.journal.claude_active = False
+                self._busy.clear()
+                self._slot.release()
+            self._record(job.op, job.args, resp, job.started)
+            job.fut.set_result(resp)
+        if not self.later:
+            self._poll.stop()
+
+    def abandon(self, op: str) -> None:
+        """The user stopped Claude: end this job (the result says so)."""
+        for job in self.later:
+            job.abandoned = job.abandoned or job.op == op
+
+    def stop_later(self) -> None:
+        """FreeCAD ends: its jobs in other processes end too."""
+        self._poll.stop()
+        for job in self.later:
+            job.proc.kill()
+            job.proc.wait(5)
+            job.cleanup()
+            job.fut.set_result({"ok": False, "error": protocol.error(protocol.TIMEOUT, "stopped with the bridge")})
+        self.later.clear()

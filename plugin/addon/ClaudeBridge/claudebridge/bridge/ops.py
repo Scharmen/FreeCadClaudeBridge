@@ -240,7 +240,8 @@ def run_python(args: dict[str, Any], ex: Any) -> dict[str, Any]:
     if doc is not None:
         doc.openTransaction(args.get("transaction") or "Claude")
     ex.recorder.start()
-    deadline = time.monotonic() + max(1.0, float(args.get("_timeout", 60)) - 1.5)
+    began = time.monotonic()
+    deadline = began + max(1.0, float(args.get("_timeout", 60)) - 1.5)
     previous_trace = sys.gettrace()
     watch = _watch_stuck(code)
     try:
@@ -286,6 +287,7 @@ def run_python(args: dict[str, Any], ex: Any) -> dict[str, Any]:
     deleted = [label(d, o) for d, objs in before.items() for o in sorted(objs - after.get(d, set()))]
     changed_names = sorted({label(d, o) for d, o in changed if d in after} - set(created))
     touched = [App.getDocument(n) for n in after if n in App.listDocuments()]
+    blocked = hints.blocked(time.monotonic() - began)
     return {
         "result": result_value(ns.get("_result")),
         "stdout": _trunc(out.getvalue()),
@@ -295,6 +297,7 @@ def run_python(args: dict[str, Any], ex: Any) -> dict[str, Any]:
         "errors": _errors(touched),
         "document": home or (App.ActiveDocument.Name if App.ActiveDocument else None),
         **({"snapshot": snapshot_path} if snapshot_path else {}),
+        **({"blocked": blocked} if blocked else {}),
     }
 
 

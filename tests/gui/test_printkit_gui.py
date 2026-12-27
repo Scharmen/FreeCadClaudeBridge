@@ -244,6 +244,52 @@ def test_the_kit_plan_answers_with_numbers_and_writes_nothing():
     assert len(json.dumps(r)) < 3000
 
 
+def test_freecad_stays_free_while_claude_makes_the_print_files(tmp_path):
+    """The user reported a chat that could not be clicked: FreeCAD waited minutes for the export."""
+    import threading
+    import time
+
+    got = []
+    t = threading.Thread(target=lambda: got.append(call("print_export", timeout_s=400, doc=DOC, mode="split",
+                                                        folder=str(tmp_path / "kit"))))
+    t.start()
+    try:
+        running = "from claudebridge.addon import _state\n_result = [j.op for j in _state['executor'].later]"
+        end = time.monotonic() + 20
+        while py(running) != ["print_export"]:
+            assert time.monotonic() < end
+            time.sleep(0.05)
+        assert call("status")["busy"] is False
+        with pytest.raises(client.BridgeError, match="still running"):
+            call("print_export", doc=DOC, mode="plan")
+        assert not got
+    finally:
+        t.join(300)
+    assert got[0]["prints"] and got[0]["guide"] and py(running) == []
+
+
+def test_an_export_nobody_waits_for_is_stopped(tmp_path):
+    """Stop in the chat ends the job too; it would go on for minutes with all processor cores."""
+    import subprocess
+    import sys
+    import time
+
+    waiter = subprocess.Popen([sys.executable, "-c", "from freecad_bridge import client\nclient.call('print_export', "
+                               f"{{'doc': {DOC!r}, 'mode': 'split', 'folder': {str(tmp_path / 'kit')!r}}}, timeout_s=300)"])
+    pids = "from claudebridge.addon import _state\n_result = [j.proc.pid for j in _state['executor'].later]"
+    end = time.monotonic() + 20
+    while not py(pids):
+        assert time.monotonic() < end
+        time.sleep(0.05)
+    waiter.kill()
+    waiter.wait()
+    end = time.monotonic() + 10
+    while py(pids):
+        assert time.monotonic() < end, "the export still runs"
+        time.sleep(0.2)
+    assert not (tmp_path / "kit" / "Assembly_guide.pdf").exists()
+
+
 def test_print_export_names_the_printers_it_knows():
     with pytest.raises(client.BridgeError) as e:
         call("print_export", doc=DOC, printer="Nonexistent 9000")

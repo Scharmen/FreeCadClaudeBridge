@@ -36,6 +36,17 @@ def unstoppable(code: str) -> str:
             "removeNonManifolds.")
 
 
+BLOCKED_S = 15.0
+
+
+def blocked(seconds: float) -> str:
+    """What Claude is told after a call that kept the user from clicking anything for a long time, or ""."""
+    if seconds < BLOCKED_S:
+        return ""
+    return (f"This call held FreeCAD for {seconds:.0f} s: the user could click nothing, not even Stop. Split such work "
+            "into calls of under 10 s (a few files, parts or pictures each) and compute in run_headless.")
+
+
 def stuck_path(folder: str, pid: int) -> str:
     import os
 

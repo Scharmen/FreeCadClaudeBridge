@@ -16,7 +16,7 @@ import FreeCAD as App
 import FreeCADGui as Gui
 
 from . import paths, protocol
-from .executor import OpError
+from .executor import Later, OpError
 from .ops import _doc, _errors, _obj, _snapshot, _visible
 
 MAX_SNAPSHOTS = 20
@@ -323,7 +323,6 @@ def print_export(args: dict[str, Any], ex: Any) -> dict[str, Any]:
     moving parts apart, a kit of multi-colour prints when split, and the PDF guide; mode 'plan' returns the kit
     as numbers without writing files. Works on a saved copy."""
     from ..printkit import dialog, plan
-    from . import pacing
     from .ops import project_folder
 
     doc = _doc(args.get("doc"))
@@ -339,40 +338,44 @@ def print_export(args: dict[str, Any], ex: Any) -> dict[str, Any]:
                                  "de" if args.get("lang") == "de" else "en", bool(args.get("merge_colours")))
     if not options["colors"]:
         raise OpError(protocol.INVALID_ARGS, "nothing visible to print: show the solids or meshes to export")
-    if mode == "plan":
-        import shutil
-        import tempfile
+    if any(job.op == "print_export" for job in ex.later):
+        raise OpError(protocol.GUI_BUSY, "another print export is still running; wait for its result")
+    scratch = tempfile.mkdtemp(prefix="kit-plan-") if mode == "plan" else None
+    target = str(args.get("folder") or os.path.join(project_folder(doc), "print"))
+    folder = scratch or os.path.abspath(os.path.expanduser(target))
+    options["plan_only"] = mode == "plan"
+    proc, job = dialog.start_export(doc, options, folder)            # the document is not needed from here on
 
-        options["plan_only"] = True
-        work = tempfile.mkdtemp(prefix="kit-plan-")
-        try:
-            result = dialog.export_responsive(doc, options, work, pacing.qt_pump())
-        finally:
-            shutil.rmtree(work, ignore_errors=True)
+    def cleanup() -> None:
+        for path in (job["work"], scratch):
+            if path:
+                shutil.rmtree(path, ignore_errors=True)
+
+    def then() -> dict[str, Any]:
+        result = dialog.finish_export(job)
         if not result.get("ok"):
-            raise OpError(protocol.INTERNAL, f"the kit plan failed: {result.get('why')}")
-        report = result["report"]
-        return {"printer": printer[0], "mode": mode, "slots": printer[1]["slots"], **report["kit"],
-                "moving": len(report.get("moving") or []),
+            what = "kit plan" if scratch else "print export"
+            raise OpError(protocol.INTERNAL, f"the {what} failed: {result.get('why')}")
+        if scratch:
+            report = result["report"]
+            return {"printer": printer[0], "mode": mode, "slots": printer[1]["slots"], **report["kit"],
+                    "moving": len(report.get("moving") or []),
+                    "warnings": [str(w)[:200] for w in report.get("warnings") or []][:10],
+                    "note": "Nothing was written. recommended weighs one print's filament changes against plugging "
+                            "parts. Fewer changes: flat colour details. Plugs: a flat face on the host, 2 mm of "
+                            "material behind it, a straight way in."}
+        with open(os.path.join(folder, "report.json"), encoding="utf-8") as f:
+            report = json.load(f)
+        files = sorted(os.path.relpath(os.path.join(dp, n), folder) for dp, _d, names in os.walk(folder)
+                       for n in names if n.lower().endswith((".3mf", ".pdf")))
+        kit = report.get("kit") or {}
+        return {"folder": folder, "printer": printer[0], "mode": mode, "prints": result["pieces"],
+                "files": files[:30], **({"more_files": len(files) - 30} if len(files) > 30 else {}),
+                "whole_fits_bed": bool((report.get("whole") or {}).get("fits")),
+                **({"joints": kit["joints"], "glue": kit["glue"][:6], "cost": kit["cost"],
+                    "one_print": kit["one_print"], "recommended": kit["recommended"]} if kit else {}),
+                "moving": [m.get("label") or m.get("objects") for m in report.get("moving") or []][:12],
                 "warnings": [str(w)[:200] for w in report.get("warnings") or []][:10],
-                "note": "Nothing was written. recommended weighs one print's filament changes against plugging parts. "
-                        "Fewer changes: flat colour details. Plugs: a flat face on the host, 2 mm of material behind "
-                        "it, a straight way in."}
-    folder = os.path.abspath(os.path.expanduser(str(args.get("folder") or os.path.join(project_folder(doc), "print"))))
-    result = dialog.export_responsive(doc, options, folder, pacing.qt_pump())
-    if not result.get("ok"):
-        raise OpError(protocol.INTERNAL, f"the print export failed: {result.get('why')}")
-    with open(os.path.join(folder, "report.json"), encoding="utf-8") as f:
-        report = json.load(f)
-    files = sorted(os.path.relpath(os.path.join(dp, n), folder) for dp, _d, names in os.walk(folder) for n in names
-                   if n.lower().endswith((".3mf", ".pdf")))
-    kit = report.get("kit") or {}
-    return {"folder": folder, "printer": printer[0], "mode": mode, "prints": result["pieces"],
-            "files": files[:30], **({"more_files": len(files) - 30} if len(files) > 30 else {}),
-            "whole_fits_bed": bool((report.get("whole") or {}).get("fits")),
-            **({"joints": kit["joints"], "glue": kit["glue"][:6], "cost": kit["cost"], "one_print": kit["one_print"],
-                "recommended": kit["recommended"]}
-               if kit else {}),
-            "moving": [m.get("label") or m.get("objects") for m in report.get("moving") or []][:12],
-            "warnings": [str(w)[:200] for w in report.get("warnings") or []][:10],
-            "guide": os.path.basename(result["guide"])}
+                "guide": os.path.basename(result["guide"])}
+
+    return Later(proc, then, cleanup)

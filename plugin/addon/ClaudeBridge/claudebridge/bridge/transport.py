@@ -7,6 +7,7 @@ goes to the Executor, which runs it in the GUI thread.
 from __future__ import annotations
 
 import os
+import select
 import socket
 import sys
 import threading
@@ -92,11 +93,11 @@ class BridgeServer:
                     msg = protocol.recv_msg(conn)
                     if msg is None:
                         return
-                    protocol.send_msg(conn, self._dispatch(msg))
+                    protocol.send_msg(conn, self._dispatch(msg, lambda: _gone(conn)))
             except (OSError, ValueError, protocol.ProtocolError):
                 return
 
-    def _dispatch(self, msg: dict[str, Any]) -> dict[str, Any]:
+    def _dispatch(self, msg: dict[str, Any], gone: Any = None) -> dict[str, Any]:
         req_id, op = msg.get("id"), msg.get("op")
         args = msg.get("args") or {}
         timeout = float(msg.get("timeout_s") or 60)
@@ -104,7 +105,7 @@ class BridgeServer:
             return {"id": req_id, "ok": True, "result": {"pong": True, "busy": self.executor.busy}}
         if op == "status":
             return {"id": req_id, "ok": True, "result": self._status()}
-        resp = self.executor.submit(op, args, timeout)
+        resp = self.executor.submit(op, args, timeout, gone)
         resp["id"] = req_id
         return resp
 
@@ -121,3 +122,13 @@ class BridgeServer:
         else:
             base["busy"] = True
         return base
+
+
+def _gone(conn: socket.socket) -> bool:
+    """Whether the other side has closed the connection (nothing is read from it)."""
+    try:
+        return bool(select.select([conn], [], [], 0)[0]) and conn.recv(1, socket.MSG_PEEK) == b""
+    except ValueError:                   # more open files than select can watch: keep waiting
+        return False
+    except OSError:
+        return True

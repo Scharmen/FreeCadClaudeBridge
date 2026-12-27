@@ -16,6 +16,11 @@ QUIET_SHOWN = 15.0       # from this many seconds without new tokens the status 
 LONG_THINKING_SECONDS = 300.0   # after this much thinking the chat says once that Claude is still at it
 
 
+def held(op: str, seconds: float) -> str:
+    """The status while Claude's step holds FreeCAD, else "": without it the chat looks frozen."""
+    return f"FreeCAD is busy, clicks wait for this step · {_clock(seconds)}" if op and seconds >= 3 else ""
+
+
 def _clock(seconds: float) -> str:
     s = max(0, int(seconds))
     return f"{s // 60}:{s % 60:02d}"
@@ -34,6 +39,7 @@ class Activity:
         self.since = 0.0
         self.tool = ""
         self.running: dict[str, tuple[str, float]] = {}   # tools without a result yet: what they do, start
+        self.tools: dict[str, str] = {}                    # the same tools by name
         self.tokens = 0                # estimate for the thinking block in progress (sum of its steps)
         self.retry: dict[str, Any] = {}
         self.retry_at = 0.0
@@ -48,7 +54,7 @@ class Activity:
         self.started = self.last_event = self.since = self.progress_at = now
         self.samples, self.long_noted = [], False
         self.phase, self.tool, self.tokens = "starting", "", 0
-        self.running = {}
+        self.running, self.tools = {}, {}
         self.done_tokens = {}
 
     def stop(self) -> None:
@@ -58,6 +64,10 @@ class Activity:
         """Count as a sign of life (FreeCAD was busy computing and could not update the window)."""
         self.last_event = max(self.last_event, now)
         self.progress_at = max(self.progress_at, now)
+
+    def runs(self, tool: str) -> bool:
+        """Whether Claude waits for this tool (its name without the server's prefix)."""
+        return any(name.split("__")[-1] == tool for name in self.tools.values())
 
     def _set(self, phase: str, now: float) -> None:
         if self.phase == "thinking" and phase != "thinking" and self.thinking_since is not None:
@@ -100,9 +110,11 @@ class Activity:
             self._set("writing", now)
         elif kind == "tool_use":
             self.running[str(ev.get("id"))] = (_doing(ev), now)
+            self.tools[str(ev.get("id"))] = str(ev.get("name") or "")
             self._show_running(now)
         elif kind == "tool_result":
             self.running.pop(str(ev.get("id")), None)
+            self.tools.pop(str(ev.get("id")), None)
             if self.running:                    # Claude starts several at once: the others still work
                 self._show_running(now)
             else:
@@ -116,7 +128,7 @@ class Activity:
         elif kind == "status" and ev.get("status") == "compacting":
             self._set("compacting", now)
         elif kind == "result":
-            self.running = {}
+            self.running, self.tools = {}, {}
             self._set("idle", now)
         if progress:
             self.progress_at = now

@@ -297,3 +297,16 @@ def test_the_addon_does_not_wrap_freecads_own_windows():
     addon = Path(__file__).resolve().parents[2] / "plugin/addon/ClaudeBridge"
     for path in addon.rglob("*.py"):
         assert "subWindowList" not in path.read_text(encoding="utf-8"), path
+
+
+def test_the_status_says_when_clicks_have_to_wait():
+    assert activity.held("", 50) == "" and activity.held("run_python", 1) == ""
+    assert "clicks wait" in activity.held("run_python", 80) and "1:20" in activity.held("run_python", 80)
+
+
+def test_the_running_tool_is_known_by_its_short_name():
+    a = activity.Activity()
+    a.on_event({"kind": "tool_use", "id": "1", "name": "mcp__plugin_freecad_freecad__print_export"}, 1.0)
+    assert a.runs("print_export") and not a.runs("run_python")
+    a.on_event({"kind": "tool_result", "id": "1"}, 2.0)
+    assert not a.runs("print_export")

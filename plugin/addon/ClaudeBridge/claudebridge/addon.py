@@ -151,6 +151,9 @@ def stop() -> None:
     server = _state.pop("server", None)
     if server:
         server.stop()
+    executor = _state.get("executor")
+    if executor:
+        executor.stop_later()
 
 
 def restart() -> None:
