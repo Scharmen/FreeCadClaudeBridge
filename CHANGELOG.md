@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.29.0 – continues when your Claude plan is reset
 
 - When the Claude plan is used up, the chat says which limit it was (5-hour or weekly) and when it resets, instead of showing an error. It keeps your message and offers **Continue automatically**: after the reset the chat goes on by itself. An answer that was stopped halfway is continued, not started again. The time left is shown above the text field, and the wait can be cancelled.
 - It goes on only while the chat's model is in front; otherwise the panel offers to open it. A computer that was asleep goes on after waking up. After a restart of FreeCAD the chat still waits; if the reset passed while FreeCAD was closed, it asks first. When a reset does not help, it tries at most three times.
