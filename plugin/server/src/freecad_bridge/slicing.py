@@ -546,17 +546,12 @@ def read_gcode(text: str) -> dict[str, Any]:
 # ---------- the whole run
 
 def narrow_strokes(tris: np.ndarray, nozzle: float) -> dict[str, Any] | None:
-    """Letters and lines narrower than what a printer lays there; the grid of the layers is too coarse for them."""
+    """Letters and lines too narrow for the lines a printer lays; the grid of the layers is too coarse for them."""
     low, high = tris[:, :, 2].min(1), tris[:, :, 2].max(1)
     floor = float(low.min())
-    first_line, line = strokes.line_widths(nozzle)
-    worst: dict[str, Any] | None = None
-    for z, first in strokes.levels(floor, float(high.max()), np.unique(np.round(low[low == high], 2)).tolist(), floor):
-        need = first_line if first else line
-        width = strokes.too_narrow(strokes.cut(tris[(low <= z) & (high > z)].tolist(), z), need)
-        if width is not None and (worst is None or width / need < worst["mm"] / worst["line"]):
-            worst = {"mm": width, "line": need, "z": r2(z - floor), "first": first}
-    return worst
+    flats = np.unique(np.round(low[low == high], 2)).tolist()
+    return strokes.worst(((strokes.cut(tris[(low <= z) & (high > z)].tolist(), z), z, first)
+                          for z, first in strokes.levels(floor, float(high.max()), flats, floor)), nozzle, floor)
 
 
 
@@ -638,9 +633,9 @@ def slice_model(tris: np.ndarray, bed: list[int] | list[float], nozzle: float = 
     narrow = narrow_strokes(tris, nozzle)
     if narrow:
         where = "on the first layer" if narrow["first"] else f"at z={narrow['z']} mm"
+        fate = "a slicer may leave them out" if narrow["lost"] else "two of them do not fit, so gaps show in lettering"
         warnings.append(f"letters or lines only {narrow['mm']} mm wide, but a {nozzle} mm nozzle lays "
-                        f"{narrow['line']} mm wide lines {where}: a slicer may leave them out. Make them at least "
-                        f"{strokes.safe_width(nozzle)} mm wide")
+                        f"{narrow['line']} mm wide lines {where}: {fate}. Make them at least {narrow['safe']} mm wide")
     prop_g = done["grams"].get("Support", 0.0)
     prop_s = done["seconds"].get("Support", 0.0)
     model_g = sum(done["grams"].values()) - prop_g

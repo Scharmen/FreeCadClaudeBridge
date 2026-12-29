@@ -87,29 +87,35 @@ def _best_pose(mesh: Any, pegs: tuple[Any, ...] = (), up: Any = None,
 def _write_stl(mesh: Any, path: str) -> None:
     mesh.write(path)
 
-# lines as wide as the stroke instead of one width: a stroke narrower than the line is printed, not left out
+# lines as wide as the stroke instead of one width: narrow strokes are printed in full, not left out or with gaps
 VARIABLE_LINES = {"wall_generator": "arachne"}
+# the slicer shrinks the outline of a print's first layer; that takes 0.2 mm off a letter that stands alone, while
+# letters set into another colour are not touched
+FULL_FIRST_LAYER = {"elefant_foot_compensation": "0"}
 
 def _write_3mf(path: str, objects: list[tuple], palette: list[str], printer: dict[str, Any], thin: dict[str, dict[str, Any]]) -> None:
-    """The 3MF, with variable line width switched on for objects whose strokes are narrower than the printer's
-    lines. Those bodies are added to `thin`, the worst place of each."""
+    """The 3MF, with the slicer settings that narrow strokes need for the objects that have some. Those bodies are
+    added to `thin`, the worst place of each."""
     settings = {}
     for name, parts, shift in objects if printer.get("process") != "resin" else []:
         for label, _slot, verts, tris in parts:
             found = strokes.narrowest(verts, tris, float(printer.get("nozzle", 0.4)), -shift[2])
             if found is None:
                 continue
-            settings[name] = VARIABLE_LINES
-            if label not in thin or found["mm"] / found["line"] < thin[label]["mm"] / thin[label]["line"]:
-                thin[label] = found
+            settings[name] = {**VARIABLE_LINES, **(FULL_FIRST_LAYER if found["on_bed"] and len(parts) == 1 else {})}
+            if label not in thin or strokes.badness(found) < strokes.badness(thin[label]):
+                thin[label] = {**found, "on_bed": found["on_bed"] or thin.get(label, found)["on_bed"]}
     threemf.write(path, objects, palette, settings)
 
-def _warn_thin(thin: dict[str, dict[str, Any]], nozzle: float, warn: list[str], lang: str) -> None:
-    safe = strokes.safe_width(nozzle)
-    for label, f in sorted(thin.items(), key=lambda row: row[1]["mm"] / row[1]["line"]):
+def _warn_thin(thin: dict[str, dict[str, Any]], warn: list[str], lang: str) -> None:
+    for label, f in sorted(thin.items(), key=lambda row: strokes.badness(row[1])):
         where = _say(lang, "auf der ersten Schicht", "on the first layer") if f["first"] else _say(lang, f"bei z={f['z']} mm", f"at z={f['z']} mm")
-        warn.append(_say(lang, f"{label}: Striche nur {f['mm']} mm breit, die Drucklinie ist {where} {f['line']} mm. Die 3MF verlangt variable Linienbreite; sicher sind {safe} mm im Modell.",
-                         f"{label}: strokes only {f['mm']} mm wide, the printed line {where} is {f['line']} mm. The 3MF asks for variable line width; {safe} mm in the model is safe."))
+        if f["lost"]:
+            warn.append(_say(lang, f"{label}: Striche nur {f['mm']} mm breit, die Drucklinie {where} ist {f['line']} mm: sie können fehlen. Im Modell auf {f['safe']} mm verbreitern.",
+                             f"{label}: strokes only {f['mm']} mm wide, the printed line {where} is {f['line']} mm: they may be missing. Widen them to {f['safe']} mm in the model."))
+        else:
+            warn.append(_say(lang, f"{label}: Striche {f['mm']} mm breit, {where} passen keine zwei Linien zu {f['line']} mm hinein: Lücken möglich. Sauber ab {f['safe']} mm.",
+                             f"{label}: strokes {f['mm']} mm wide, two lines of {f['line']} mm do not fit {where}: gaps may show. Clean from {f['safe']} mm on."))
 
 def _write_assembled(parts: list[tuple[str, int, Any]], name: str, palette: list[str], printer: dict[str, Any], out_dir: str,
                      base: str, thin: dict[str, dict[str, Any]]) -> dict[str, Any]:

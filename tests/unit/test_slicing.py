@@ -149,7 +149,8 @@ def test_a_wall_thinner_than_the_nozzle_is_not_printed_and_that_is_said():
 def test_lettering_as_wide_as_the_nozzle_is_named_with_the_line_of_the_first_layer():
     r = run(box(0, 0, 0, 10, 0.4, 0.6))
     assert any("0.4 mm wide" in w and "0.5 mm" in w and "first layer" in w for w in r["warnings"]), r["warnings"]
-    assert not any("mm wide" in w for w in run(box(0, 0, 0, 10, 0.7, 0.6))["warnings"])
+    assert not any("mm wide" in w for w in run(box(0, 0, 0, 10, 1.1, 0.6))["warnings"])
+    assert any("gaps" in w and "1.0 mm" in w for w in run(box(0, 0, 0, 10, 0.8, 0.6))["warnings"])
 
 
 def test_a_model_larger_than_the_bed_is_a_problem():

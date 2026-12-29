@@ -140,7 +140,8 @@ def run(path: str, options: dict[str, Any], out_dir: str) -> dict[str, Any]:
             _step("whole model written")
         if options.get("split", True):
             _split(items, options, report, lim, folders, out_dir, warn, lang, at, thin)
-        _warn_thin(thin, float(printer.get("nozzle", 0.4)), warn, lang)
+        _warn_thin(thin, warn, lang)
+        report["fine_first_layer"] = sorted(label for label, f in thin.items() if f["on_bed"])
     finally:
         App.closeDocument(doc.Name)
     report["report"] = "report.json"

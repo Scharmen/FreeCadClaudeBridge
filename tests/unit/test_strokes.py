@@ -29,13 +29,14 @@ def join(*bodies):
                                             (0.8, (0.9, 0.82))])
 def test_lines_are_wider_than_the_nozzle(nozzle, widths):
     assert strokes.line_widths(nozzle) == widths
-    assert strokes.safe_width(nozzle) >= 1.2 * widths[0] - 1e-9
+    assert 2 * widths[0] - 1e-9 <= strokes.safe_width(nozzle) <= 2 * widths[0] + 0.11
 
 
 @pytest.mark.parametrize("angle", [0, 17, 45, 90, 133])
 def test_a_letter_as_wide_as_the_nozzle_is_too_narrow_on_the_bed(angle):
     got = strokes.narrowest(*bar(0.4, angle=angle), 0.4)
     assert got and got["mm"] == pytest.approx(0.4, abs=0.01) and got["line"] == 0.5 and got["first"]
+    assert got["lost"] and got["safe"] == 1.0
 
 
 def test_above_the_bed_the_line_is_narrower():
@@ -46,8 +47,25 @@ def test_above_the_bed_the_line_is_narrower():
 
 
 def test_what_is_wide_enough_is_fine():
-    assert strokes.narrowest(*bar(0.5), 0.4) is None
+    assert strokes.narrowest(*bar(1.0), 0.4) is None
+    assert strokes.narrowest(*bar(0.8, z=5.0), 0.4) is None, "a plain thin wall above the bed is no finding"
     assert strokes.narrowest(*bar(20.0, 30.0, height=10.0), 0.4) is None
+
+
+@pytest.mark.parametrize("width", [0.7, 0.8, 0.95])
+def test_a_letter_with_room_for_one_line_but_not_two_shows_gaps_on_the_bed(width):
+    got = strokes.narrowest(*bar(width), 0.4)
+    assert got and got["mm"] == pytest.approx(width, abs=0.01) and got["first"] and not got["lost"]
+
+
+def test_lost_strokes_are_named_before_strokes_with_gaps():
+    got = strokes.narrowest(*join(*[bar(0.8, at=(0.0, 3.0 * i)) for i in range(6)], bar(0.4, at=(0.0, 30.0))), 0.4)
+    assert got and got["lost"] and got["mm"] == pytest.approx(0.4, abs=0.01)
+
+
+def test_a_finding_higher_up_does_not_hide_the_first_layer():
+    got = strokes.narrowest(*join(bar(0.8), bar(0.3, z=5.0)), 0.4)
+    assert got and not got["first"] and got["on_bed"]
 
 
 def test_the_tip_of_a_wedge_is_not_a_stroke():

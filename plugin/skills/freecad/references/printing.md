@@ -183,15 +183,15 @@ How the kit is worked out, and what that asks of the model:
 
 - **Printed in, or plugged?** For every colour next to a print the export weighs both ways. Printing it in costs a filament change on every layer the colours share, about 100 seconds and half a gram each (counted layer by layer, light after dark flushes most). Plugging costs handling, counted as 25 minutes a part, 40 for one under 8 mm. Details on the same layers share the changes, so sixteen windows in one row are printed in and a single one is plugged. What cannot be plugged is printed in. One piece wins a tie.
 - **Flat colour is nearly free.** A rug, badge or logo 0.4–1.2 mm high on a face that lies up or down in the print costs two to six layers; the same detail standing up costs every layer. Put small colour details flat, and all on the same side.
-- **Lettering: the line counts, not the nozzle.** Slicer profiles lay wider lines than the nozzle, widest on the first layer, and flat lettering on a face that lies on the bed is first layer. Strokes narrower than the line are left out:
+- **Lettering: the line counts, not the nozzle.** Slicer profiles lay wider lines than the nozzle, widest on the first layer, and flat lettering on a face that lies on the bed is first layer. Strokes narrower than one line are left out; strokes with room for one line but not two (0.8 mm with a 0.4 mm nozzle) come out frayed, with dark gaps:
 
   | Nozzle | Line on the bed | Line above | Strokes at least |
   | --- | --- | --- | --- |
-  | 0.2 mm | 0.25 mm | 0.22 mm | 0.3 mm |
-  | 0.4 mm | 0.5 mm | 0.42 mm | 0.6 mm |
-  | 0.6 mm | 0.7 mm | 0.62 mm | 0.9 mm |
+  | 0.2 mm | 0.25 mm | 0.22 mm | 0.5 mm |
+  | 0.4 mm | 0.5 mm | 0.42 mm | 1.0 mm |
+  | 0.6 mm | 0.7 mm | 0.62 mm | 1.4 mm |
 
-  This holds for letters, ornament lines and the bars between them. Choose a bold sans-serif font and enlarge or thicken it. Never call 0.4 mm strokes printable because the nozzle is 0.4 mm. The export measures every body, names what is too narrow under `warnings`, and switches on variable line width for it in the 3MF; that saves the letter, but it prints rougher than one of the right width, so fix the model when the user agrees.
+  This holds for letters, ornament lines and frames, tips of rays, and the bars inside letters (A, G, e); keep 0.5 mm between letters and dots at least 1 mm wide. Colour depth 0.4–0.6 mm. Choose a bold sans-serif font and enlarge or thicken it. Never call 0.4 mm strokes printable because the nozzle is 0.4 mm. The export measures every body, names what is too narrow under `warnings`, and switches on variable line width for it in the 3MF; that helps, but lettering of the right width is cleaner, so fix the model when the user agrees. If the size must stay, tell the user what the 3MF cannot carry: in the slicer, line width of the first layer 0.42 mm (then 0.85 mm strokes suffice), first layer speed and infill 25 mm/s, and a smooth plate.
 - **One main colour per plate.** Parts of different colours never share a plate, or the printer would change filament between them on every layer. Keep the model to few colours; `merge_colours=True` merges shades until the slots are enough and names them in `merged_colours`; ask the user first, because it changes the look.
 - **Joints plug.** In this order: loose **pins** between two thick parts, the **seat** a part has when it sits at least 0.6 mm deep, a keyed **peg** with crush ribs that hold by friction, a **tongue** in a groove on a long narrow contact, a **pocket** for a part too narrow for a peg, a round post where only curved faces meet or a hair of air is left. Parts with hooks of their own are recognised (`hook`), and lids and furniture may simply `rest`.
 - **A plug needs a way in.** The export tests that the part can be pushed in on a straight line; up to 0.6 mm in the way counts as a snap. Give each separate part a flat face on its host, at least 2.5 mm wide with 2 mm of material behind it, and no undercut.

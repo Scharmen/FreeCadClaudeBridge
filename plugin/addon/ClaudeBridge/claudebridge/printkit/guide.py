@@ -310,6 +310,8 @@ def build(report: dict[str, Any], folder: str, path: str) -> str:
         doc.text(t["tips_resin"] if report["printer"].get("process") == "resin" else t["tips_fdm"])
         if report.get("line_mm"):
             doc.text(t["lines"].format(nozzle=f"{report['printer'].get('nozzle', 0.4):g}", **report["line_mm"]))
+        if report.get("fine_first_layer"):
+            doc.text(t["fine"].format(list=", ".join(report["fine_first_layer"]), line=report["line_mm"]["above"]))
         doc.text(t["dry_fit"])
         need = [p["objects"][0] for p in prints if p.get("support")]
         if need:

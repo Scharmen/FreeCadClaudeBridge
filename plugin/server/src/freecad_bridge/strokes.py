@@ -1,7 +1,8 @@
 """How wide lines and letters really are in the print, against the line a printer lays there.
 
 A slicer does not print with the nozzle's width: the usual profiles for a 0.4 mm nozzle lay 0.5 mm wide lines on
-the bed and 0.42 mm above. A stroke of 0.4 mm is as wide as the nozzle and still falls out of the first layer.
+the bed and 0.42 mm above. A stroke of 0.4 mm is as wide as the nozzle and still falls out of the first layer, and
+one of 0.8 mm holds one line but not two, so the lettering on the visible side comes out frayed and with gaps.
 Standard library only; the server has an identical copy.
 """
 
@@ -26,9 +27,9 @@ def line_widths(nozzle: float) -> tuple[float, float]:
     return round(min(1.25 * nozzle, nozzle + 0.1), 2), round(nozzle + 0.02, 2)
 
 
-def safe_width(nozzle: float) -> float:
-    """What a stroke should have at least: a little over the widest line, on a round number."""
-    return math.ceil(round(line_widths(nozzle)[0] * 1.2, 4) * 10 - 1e-6) / 10
+def safe_width(nozzle: float, first: bool = True) -> float:
+    """What a stroke should have at least: room for two lines side by side, on a round number."""
+    return math.ceil(20 * line_widths(nozzle)[0 if first else 1] - 1e-6) / 10
 
 
 def levels(low: float, high: float, flats: Iterable[float], floor: float) -> list[tuple[float, bool]]:
@@ -158,19 +159,36 @@ def too_narrow(outline: list[Segment], line: float) -> float | None:
     return None
 
 
+def worst(outlines: Iterable[tuple[list[Segment], float, bool]], nozzle: float, floor: float) -> dict[str, Any] | None:
+    """The strokes that suit the lines least, out of (outline, height, first layer or not). `lost`: narrower than
+    one line. On the first layer, the side one sees, also those too narrow for two lines; `on_bed`: there are such."""
+    first_line, line = line_widths(nozzle)
+    found: list[dict[str, Any]] = []
+    for outline, z, first in outlines:
+        need = first_line if first else line
+        width, lost = too_narrow(outline, need), True
+        if width is None and first:
+            width, lost = too_narrow(outline, 2 * need), False
+        if width is not None:
+            found.append({"mm": width, "line": need, "z": round(z - floor, 2), "first": first, "lost": lost,
+                          "safe": safe_width(nozzle, first)})
+    if not found:
+        return None
+    return {**min(found, key=badness), "on_bed": any(f["first"] for f in found)}
+
+
+def badness(found: dict[str, Any]) -> tuple[bool, float]:
+    """Sorts findings, the worst first."""
+    return not found["lost"], found["mm"] / found["line"]
+
+
 def narrowest(verts: Sequence[Point], tris: Iterable[Sequence[int]], nozzle: float,
               floor: float = 0.0) -> dict[str, Any] | None:
-    """The strokes of one body that fall short of the line most: width, line there, height, first layer or not."""
+    """The strokes of one body that suit the printed line least (see `worst`)."""
     corners = [(verts[a], verts[b], verts[c]) for a, b, c in tris]
     if not corners:
         return None
-    first_line, line = line_widths(nozzle)
     flats = {t[0][2] for t in corners if t[0][2] == t[1][2] == t[2][2]}
     heights = [p[2] for t in corners for p in t]
-    worst: dict[str, Any] | None = None
-    for z, first in levels(min(heights), max(heights), flats, floor):
-        need = first_line if first else line
-        width = too_narrow(cut(corners, z), need)
-        if width is not None and (worst is None or width / need < worst["mm"] / worst["line"]):
-            worst = {"mm": width, "line": need, "z": round(z - floor, 2), "first": first}
-    return worst
+    return worst(((cut(corners, z), z, first) for z, first in levels(min(heights), max(heights), flats, floor)),
+                 nozzle, floor)
