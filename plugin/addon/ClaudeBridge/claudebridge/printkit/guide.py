@@ -308,6 +308,8 @@ def build(report: dict[str, Any], folder: str, path: str) -> str:
         doc.new_page()
         doc.text(t["print_tips"], 28, True)
         doc.text(t["tips_resin"] if report["printer"].get("process") == "resin" else t["tips_fdm"])
+        if report.get("line_mm"):
+            doc.text(t["lines"].format(nozzle=f"{report['printer'].get('nozzle', 0.4):g}", **report["line_mm"]))
         doc.text(t["dry_fit"])
         need = [p["objects"][0] for p in prints if p.get("support")]
         if need:

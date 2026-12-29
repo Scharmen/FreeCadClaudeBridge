@@ -18,13 +18,25 @@ import FreeCAD as App
 import Mesh
 import Part
 
-from . import plan, threemf
+from . import plan, strokes
 from .common import CUT_KEEPS, THIN_SHARE, Item, Piece, V, _bbox_near, _safe_name, _say, _step
 from .joints import _apply_cuts, _apply_joints, _bridge, _drop_dust, _join, _loose, _plugs, _take
 from .moving import _plan_moving
 from .pieces import _centre, _cut_to_bed, _make_pieces, _merge_thin, _overhang, _thickness, _touching
 from .running import Writer, steps_for
-from .writers import _best_pose, _closed, _connector_plate, _matrix, _mesh, _together, _triangles, _whole, _write_stl
+from .writers import (
+    _best_pose,
+    _closed,
+    _connector_plate,
+    _matrix,
+    _mesh,
+    _together,
+    _triangles,
+    _warn_thin,
+    _whole,
+    _write_3mf,
+    _write_stl,
+)
 
 
 def _load(doc: Any, colors: dict[str, str]) -> list[Item]:
@@ -102,11 +114,15 @@ def run(path: str, options: dict[str, Any], out_dir: str) -> dict[str, Any]:
         os.makedirs(os.path.join(out_dir, f), exist_ok=True)
     os.makedirs(out_dir, exist_ok=True)
     warn: list[str] = []
+    thin: dict[str, dict[str, Any]] = {}      # bodies with strokes narrower than the line
     report: dict[str, Any] = {"name": name, "printer": printer, "join": options.get("join", "glue"), "lang": lang,
                               "whole": None, "together": None, "prints": [], "pieces": [], "plates": [], "joints": [], "moving": [], "painted": [],
                               "plan_only": plan_only,
                               "order": [], "warnings": warn, "dowels": {"count": 0, "file": None, "d": lim["dowel_d"]},
                               "axles": {"count": 0, "file": None}, "limits": lim}
+    if printer.get("process") != "resin":
+        first, line = strokes.line_widths(float(printer.get("nozzle", 0.4)))
+        report["line_mm"] = {"first_layer": first, "above": line}
     at = Writer(str(options.get("progress") or ""), steps_for(options))
     at("read")
     doc = App.openDocument(path)
@@ -119,11 +135,12 @@ def run(path: str, options: dict[str, Any], out_dir: str) -> dict[str, Any]:
         _step("overlaps cleaned")
         if options.get("whole", True) and not plan_only:
             at("whole")
-            report["whole"] = _whole(items, printer, name, out_dir, folders["whole"], lang)
-            report["together"] = _together(items, options, lim, folders["whole"], folders["joints"], out_dir, warn, lang)
+            report["whole"] = _whole(items, printer, name, out_dir, folders["whole"], thin, lang)
+            report["together"] = _together(items, options, lim, folders["whole"], folders["joints"], out_dir, warn, lang, thin)
             _step("whole model written")
         if options.get("split", True):
-            _split(items, options, report, lim, folders, out_dir, warn, lang, at)
+            _split(items, options, report, lim, folders, out_dir, warn, lang, at, thin)
+        _warn_thin(thin, float(printer.get("nozzle", 0.4)), warn, lang)
     finally:
         App.closeDocument(doc.Name)
     report["report"] = "report.json"
@@ -196,7 +213,8 @@ def _box_volume(unit: list[Piece]) -> float:
     return box.XLength * box.YLength * box.ZLength
 
 def _split(items: list[Item], options: dict[str, Any], report: dict[str, Any], lim: dict[str, float],
-           folders: dict[str, str], out_dir: str, warn: list[str], lang: str, at: Any) -> None:
+           folders: dict[str, str], out_dir: str, warn: list[str], lang: str, at: Any,
+           thin: dict[str, dict[str, Any]]) -> None:
     printer = options["printer"]
     slots, bed = int(printer["slots"]), printer["bed"]
     at("group")
@@ -359,7 +377,7 @@ def _split(items: list[Item], options: dict[str, Any], report: dict[str, Any], l
         word = "Platte" if lang == "de" else "Plate"
         for local, objects in sorted(plates.items()):
             rel = os.path.join(folders["plates"], f"{word}_{number + local}.3mf")
-            threemf.write(os.path.join(out_dir, rel), objects, palette)
+            _write_3mf(os.path.join(out_dir, rel), objects, palette, printer, thin)
             names = [plan.color_name(c, lang) for c in palette]
             report["plates"].append({"file": rel, "number": number + local, "prints": [o[0] for o in objects],
                                      "pieces": [o[0] for o in objects], "colors": palette, "color_names": names,

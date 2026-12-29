@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- Print files: fine letters and lines are measured against the line the printer really lays. The usual profiles for a 0.4 mm nozzle print 0.5 mm wide lines on the first layer and 0.42 mm above, so lettering 0.4 mm wide was called printable and then left out by the slicer. The export now names every part with strokes that are too narrow, with the width, the line and the width that is safe, and switches on variable line width (Arachne) for that object in the 3MF, so that OrcaSlicer, Bambu Studio and slicers built on them print it. Objects without such strokes keep the settings of your profile.
+- `slice_check` names letters and lines that are too narrow as well, also when they are only one layer high. The guide says which line widths the files were checked against, and Claude has a table of the stroke widths for each nozzle.
+
 ## 1.30.0 – clearer windows for settings and 3D print export
 
 - The settings are sorted into five areas (General, Chat, Saving, Learning, Advanced) listed at the left, in the look of the chat. Every setting has a short name and one line that says what it does; yes or no is a switch instead of the number 1 or 0. **Defaults for this area** resets only the area you see.

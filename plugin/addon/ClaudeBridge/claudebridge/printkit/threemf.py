@@ -22,8 +22,10 @@ RELS = ('<?xml version="1.0" encoding="UTF-8"?><Relationships xmlns="http://sche
         '3dmanufacturing/2013/01/3dmodel"/></Relationships>')
 
 
-def write(path: Any, objects: list[tuple[str, list[tuple], tuple[float, float, float]]], colors: list[str]) -> None:
-    """objects: (name, [(part name, filament from 1, vertices, triangles)], (dx, dy, dz)); colors: one per filament."""
+def write(path: Any, objects: list[tuple[str, list[tuple], tuple[float, float, float]]], colors: list[str],
+          settings: dict[str, dict[str, str]] | None = None) -> None:
+    """objects: (name, [(part name, filament from 1, vertices, triangles)], (dx, dy, dz)); colors: one per filament;
+    settings: what the slicer should do differently for the object of that name, in OrcaSlicer's words."""
     base = "".join(f'<base name={quoteattr(c)} displaycolor="{c.upper()}FF"/>' for c in colors)
     res: list[str] = [f'<basematerials id="1">{base}</basematerials>'] if colors else []
     items: list[str] = []
@@ -44,18 +46,20 @@ def write(path: Any, objects: list[tuple[str, list[tuple], tuple[float, float, f
             oid += 1
         res.append(f'<object id="{oid}" type="model"><components>{"".join(comps)}</components></object>')
         items.append(f'<item objectid="{oid}"/>')
+        own = "".join(f'<metadata key={quoteattr(k)} value={quoteattr(v)}/>'
+                      for k, v in (settings or {}).get(name, {}).items())
         cfg.append(f'<object id="{oid}"><metadata key="name" value={quoteattr(name)}/>'
-                   f'<metadata key="extruder" value="1"/>{"".join(part_cfg)}</object>')
+                   f'<metadata key="extruder" value="1"/>{own}{"".join(part_cfg)}</object>')
         oid += 1
     model = ('<?xml version="1.0" encoding="UTF-8"?>\n<model unit="millimeter" xml:lang="en-US" xmlns="http://schemas.'
              'microsoft.com/3dmanufacturing/core/2015/02"><metadata name="Application">FreeCAD</metadata><resources>'
              + "".join(res) + "</resources><build>" + "".join(items) + "</build></model>")
-    settings = '<?xml version="1.0" encoding="UTF-8"?>\n<config>' + "".join(cfg) + "</config>"
+    config = '<?xml version="1.0" encoding="UTF-8"?>\n<config>' + "".join(cfg) + "</config>"
     target = Path(path)
     temp = target.with_suffix(".tmp")
     with zipfile.ZipFile(temp, "w", zipfile.ZIP_DEFLATED) as z:
         z.writestr("[Content_Types].xml", CONTENT)
         z.writestr("_rels/.rels", RELS)
         z.writestr("3D/3dmodel.model", model)
-        z.writestr("Metadata/model_settings.config", settings)
+        z.writestr("Metadata/model_settings.config", config)
     temp.replace(target)

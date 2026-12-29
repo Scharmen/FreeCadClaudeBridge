@@ -12,7 +12,7 @@ import Mesh
 import MeshPart
 import Part
 
-from . import plan, threemf
+from . import plan, strokes, threemf
 from .common import MIN_BASE, Item, Piece, V, _safe_name, _say
 from .joints import _apply_cuts, _drop_dust
 from .moving import _plan_moving
@@ -87,15 +87,40 @@ def _best_pose(mesh: Any, pegs: tuple[Any, ...] = (), up: Any = None,
 def _write_stl(mesh: Any, path: str) -> None:
     mesh.write(path)
 
-def _write_assembled(parts: list[tuple[str, int, Any]], name: str, palette: list[str], bed: list[float], out_dir: str,
-                     base: str) -> dict[str, Any]:
+# lines as wide as the stroke instead of one width: a stroke narrower than the line is printed, not left out
+VARIABLE_LINES = {"wall_generator": "arachne"}
+
+def _write_3mf(path: str, objects: list[tuple], palette: list[str], printer: dict[str, Any], thin: dict[str, dict[str, Any]]) -> None:
+    """The 3MF, with variable line width switched on for objects whose strokes are narrower than the printer's
+    lines. Those bodies are added to `thin`, the worst place of each."""
+    settings = {}
+    for name, parts, shift in objects if printer.get("process") != "resin" else []:
+        for label, _slot, verts, tris in parts:
+            found = strokes.narrowest(verts, tris, float(printer.get("nozzle", 0.4)), -shift[2])
+            if found is None:
+                continue
+            settings[name] = VARIABLE_LINES
+            if label not in thin or found["mm"] / found["line"] < thin[label]["mm"] / thin[label]["line"]:
+                thin[label] = found
+    threemf.write(path, objects, palette, settings)
+
+def _warn_thin(thin: dict[str, dict[str, Any]], nozzle: float, warn: list[str], lang: str) -> None:
+    safe = strokes.safe_width(nozzle)
+    for label, f in sorted(thin.items(), key=lambda row: row[1]["mm"] / row[1]["line"]):
+        where = _say(lang, "auf der ersten Schicht", "on the first layer") if f["first"] else _say(lang, f"bei z={f['z']} mm", f"at z={f['z']} mm")
+        warn.append(_say(lang, f"{label}: Striche nur {f['mm']} mm breit, die Drucklinie ist {where} {f['line']} mm. Die 3MF verlangt variable Linienbreite; sicher sind {safe} mm im Modell.",
+                         f"{label}: strokes only {f['mm']} mm wide, the printed line {where} is {f['line']} mm. The 3MF asks for variable line width; {safe} mm in the model is safe."))
+
+def _write_assembled(parts: list[tuple[str, int, Any]], name: str, palette: list[str], printer: dict[str, Any], out_dir: str,
+                     base: str, thin: dict[str, dict[str, Any]]) -> dict[str, Any]:
     """Parts as they sit in the model, as one coloured print in the middle of the bed: 3MF and STL."""
+    bed = printer["bed"]
     boxes = [m.BoundBox for _, _, m in parts]
     low = [min(getattr(b, a + "Min") for b in boxes) for a in "XYZ"]
     size = [max(getattr(b, a + "Max") for b in boxes) - low[i] for i, a in enumerate("XYZ")]
     shift = ((bed[0] - size[0]) / 2 - low[0], (bed[1] - size[1]) / 2 - low[1], -low[2])
-    threemf.write(os.path.join(out_dir, base + ".3mf"), [(name, [(label, slot, *_triangles(m)) for label, slot, m in parts],
-                                                          shift)], palette)
+    _write_3mf(os.path.join(out_dir, base + ".3mf"), [(name, [(label, slot, *_triangles(m)) for label, slot, m in parts], shift)],
+               palette, printer, thin)
     together = Mesh.Mesh()
     for _, _, m in parts:
         together.addMesh(m)
@@ -107,13 +132,13 @@ def _write_assembled(parts: list[tuple[str, int, Any]], name: str, palette: list
             "cost": plan.change_cost(spent["changes"], spent["purge_g"])}
 
 def _whole(items: list[Item], printer: dict[str, Any], name: str, out_dir: str, folder: str,
-           lang: str = "de") -> dict[str, Any]:
+           thin: dict[str, dict[str, Any]], lang: str = "de") -> dict[str, Any]:
     colors = {it.name: it.color for it in items}
     slots = plan.assign_slots(colors, int(printer["slots"]))
     parts = [(it.label, slots[it.name], _mesh(it.shape) if it.shape is not None else it.mesh.copy()) for it in items]
     word = "komplett" if lang == "de" else "complete"
-    return _write_assembled(parts, name, plan.slot_colors(colors, slots), printer["bed"], out_dir,
-                            os.path.join(folder, f"{_safe_name(name)}_{word}"))
+    return _write_assembled(parts, name, plan.slot_colors(colors, slots), printer, out_dir,
+                            os.path.join(folder, f"{_safe_name(name)}_{word}"), thin)
 
 def _lay_flat(mesh: Any, axis: str) -> None:
     """What turns prints with its axis upright: round on the bed, and no support."""
@@ -123,7 +148,7 @@ def _lay_flat(mesh: Any, axis: str) -> None:
         mesh.rotate(math.pi / 2, 0, 0)
 
 def _write_moving(pieces: list[Piece], slots: dict[str, int], palette: list[str], printer: dict[str, Any], out_dir: str,
-                  folder: str, base: str, warn: list[str], lang: str) -> list[str]:
+                  folder: str, base: str, warn: list[str], lang: str, thin: dict[str, dict[str, Any]]) -> list[str]:
     """Each moving part as one coloured print, however many objects it has; plates of them."""
     rotors: dict[int, list[Piece]] = {}
     for p in pieces:
@@ -159,12 +184,12 @@ def _write_moving(pieces: list[Piece], slots: dict[str, int], palette: list[str]
     files = []
     for number, objects in sorted(plates.items()):
         rel = os.path.join(folder, f"{base}_{number}.3mf")
-        threemf.write(os.path.join(out_dir, rel), objects, palette)
+        _write_3mf(os.path.join(out_dir, rel), objects, palette, printer, thin)
         files.append(rel)
     return files
 
 def _together(items: list[Item], options: dict[str, Any], lim: dict[str, float], folder: str, joints_folder: str,
-              out_dir: str, warn: list[str], lang: str) -> dict[str, Any] | None:
+              out_dir: str, warn: list[str], lang: str, thin: dict[str, dict[str, Any]]) -> dict[str, Any] | None:
     """Least assembly with something that moves: one print of all that is fixed, and the moving parts to mount."""
     moving = list(options.get("moving") or [])
     if not moving:
@@ -192,10 +217,10 @@ def _together(items: list[Item], options: dict[str, Any], lim: dict[str, float],
         return None
     word = "bewegliche_Teile" if lang == "de" else "moving_parts"
     body = "Rest_als_ein_Druck" if lang == "de" else "Rest_as_one_print"
-    out = _write_assembled(fixed, name, palette, printer["bed"], out_dir, os.path.join(folder, f"{_safe_name(name)}_{body}"))
+    out = _write_assembled(fixed, name, palette, printer, out_dir, os.path.join(folder, f"{_safe_name(name)}_{body}"), thin)
     out["moving"] = entries
     out["moving_files"] = _write_moving([p for p in pieces if p.rotor is not None], slots, palette, printer, out_dir, folder,
-                                        f"{_safe_name(name)}_{word}", warn, lang)
+                                        f"{_safe_name(name)}_{word}", warn, lang, thin)
     out["axles"] = {"count": len(axles), "file": None}
     if axles:
         out["axles"]["file"] = _connector_plate([(a["length"], a["d"], a["kind"] == "headed") for a in axles], out_dir,

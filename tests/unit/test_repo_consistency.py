@@ -15,6 +15,8 @@ def test_shared_copies_identical():
         a = (ADDON / "claudebridge/bridge" / name).read_bytes()
         b = (SERVER / "src/freecad_bridge" / name).read_bytes()
         assert a == b, f"{name} differs between addon and server"
+    addon = (ADDON / "claudebridge/printkit/strokes.py").read_bytes()
+    assert addon == (SERVER / "src/freecad_bridge/strokes.py").read_bytes(), "strokes.py differs"
 
 
 def _versions():

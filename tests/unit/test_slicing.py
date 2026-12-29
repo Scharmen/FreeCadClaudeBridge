@@ -146,6 +146,12 @@ def test_a_wall_thinner_than_the_nozzle_is_not_printed_and_that_is_said():
     assert any("thinner than the nozzle" in w for w in r["warnings"]), r
 
 
+def test_lettering_as_wide_as_the_nozzle_is_named_with_the_line_of_the_first_layer():
+    r = run(box(0, 0, 0, 10, 0.4, 0.6))
+    assert any("0.4 mm wide" in w and "0.5 mm" in w and "first layer" in w for w in r["warnings"]), r["warnings"]
+    assert not any("mm wide" in w for w in run(box(0, 0, 0, 10, 0.7, 0.6))["warnings"])
+
+
 def test_a_model_larger_than_the_bed_is_a_problem():
     r = slicing.slice_model(box(0, 0, 0, 200, 30, 5), [180.0, 180.0, 180.0])
     assert any("does not fit" in p for p in r["problems"]) and not r["printable_without_supports"]

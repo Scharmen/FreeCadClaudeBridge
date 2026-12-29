@@ -540,3 +540,44 @@ def test_one_socket_that_cannot_be_cut_does_not_hold_up_the_others(cmd):
     r = score.run_freecad(code, cmd)
     assert r["bad"] == [6] and r["asked"] <= 9, r
     assert abs(r["volume"] - (200 * 20 * 10 - 14 * 32)) < 1e-3, "all the others are cut"
+
+
+SIGN = """
+d = App.newDocument("Sign")
+def letters(width):
+    out = Part.makeBox(width, 8, 0.6, V(5, 4, 0))
+    for y in (4, 7.6, 12 - width):                      # an E, face down on the bed
+        out = out.fuse(Part.makeBox(5, width, 0.6, V(5, y, 0)))
+    return out.removeSplitter()
+for name, x, shape in (("Fine", 0, letters(0.4)), ("Bold", 20, letters(0.8))):
+    shape.translate(V(x, 0, 0))
+    o = d.addObject("Part::Feature", name)
+    o.Shape = shape
+plate = d.addObject("Part::Feature", "Plate")
+plate.Shape = Part.makeBox(40, 16, 3).cut(d.getObject("Fine").Shape).cut(d.getObject("Bold").Shape)
+d.recompute()
+d.saveAs(WORK + "/car.FCStd")
+App.closeDocument(d.Name)
+COLORS = {"Plate": "#101010", "Fine": "#ffffff", "Bold": "#ffffff"}
+"""
+
+
+@pytest.fixture(scope="module")
+def sign(cmd, tmp_path_factory):
+    tmp = tmp_path_factory.mktemp("sign")
+    return tmp, run(cmd, tmp, moving=False, extra=SIGN, lang="en")
+
+
+def test_letters_narrower_than_the_line_are_named_and_the_3mf_prints_them(sign):
+    tmp, r = sign
+    assert r["line_mm"] == {"first_layer": 0.5, "above": 0.42}
+    named = [w for w in r["warnings"] if "mm wide" in w]
+    assert len(named) == 1 and named[0].startswith("Fine: strokes only 0.4 mm wide") and "0.5 mm" in named[0]
+    assert "0.6 mm in the model" in named[0] and len(named[0]) <= 200, "Claude sees 200 characters of a warning"
+    assert 'key="wall_generator" value="arachne"' in _part_names(tmp / "kit" / r["whole"]["file"])
+
+
+def test_a_model_without_fine_strokes_keeps_the_users_slicer_settings(pins):
+    tmp, r = pins
+    assert not [w for w in r["warnings"] if "mm breit" in w]
+    assert "wall_generator" not in _part_names(tmp / "kit" / r["whole"]["file"])

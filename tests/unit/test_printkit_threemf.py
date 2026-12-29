@@ -34,3 +34,15 @@ def test_names_are_escaped(tmp_path):
     threemf.write(path, [('A&"B', [("<x>", 1, *TRI)], (0, 0, 0))], ["#000000"])
     cfg = zipfile.ZipFile(path).read("Metadata/model_settings.config").decode()
     assert "&amp;" in cfg and "&lt;x&gt;" in cfg
+
+
+def test_an_object_can_ask_for_its_own_slicer_settings(tmp_path):
+    path = tmp_path / "d.3mf"
+    threemf.write(path, [("Sign", [("Plate", 1, *TRI), ("Text", 2, *TRI)], (0, 0, 0)),
+                         ("Box", [("y", 1, *TRI)], (5, 0, 0))],
+                  ["#000000", "#ffffff"], {"Sign": {"wall_generator": "arachne"}})
+    cfg = zipfile.ZipFile(path).read("Metadata/model_settings.config").decode()
+    sign, box = re.findall(r"<object .*?</object>", cfg)
+    head, _, parts = sign.partition("<part ")
+    assert '<metadata key="wall_generator" value="arachne"/>' in head, "slicers take it for the object, not for a part"
+    assert "wall_generator" not in parts and "wall_generator" not in box
