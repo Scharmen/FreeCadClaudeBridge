@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.31.0 – the current files are always one click away
 
 - The chat always links the current files of the model it is about: two lines under the title show the model file and its newest print or CAD files, and follow when you switch to another model. A click shows the file in Finder or Explorer; several files made together open as a list. The lines also say when the model has changes that are not saved, and when the print files are older than the model.
 
