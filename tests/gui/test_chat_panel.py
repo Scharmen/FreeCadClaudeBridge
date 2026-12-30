@@ -621,6 +621,29 @@ def test_the_model_chip_and_menu_name_the_exact_version(panel):
     assert chosen == "claude-opus-5-6"
 
 
+def test_default_starts_opus_by_its_id(panel):
+    got = py(PANEL + "P = common._params()\nold, info = P.GetString('Model', 'default'), p.info\n"
+             "asked, was = [], dock.ClaudeSession\n"
+             "class Stop(Exception): pass\n"
+             "def session(*a, **k):\n"
+             "    asked.append(k.get('model')); raise Stop\n"
+             "before, p.session = p.session, None\n"
+             "try:\n"
+             "    dock.ClaudeSession = session\n"
+             "    p.info = dict(models=dock.usage.with_current([\n"
+             "        dict(value='default', displayName='Default (recommended)', resolvedModel='claude-opus-5-5'),\n"
+             "        dict(value='opus', displayName='Opus 5.5', resolvedModel='claude-opus-5-5')]))\n"
+             "    P.SetString('Model', 'default'); p._apply_info(p.info)\n"
+             "    try: p._ensure_session()\n"
+             "    except Stop: pass\n"
+             "    asked.append(p.model_chip.text().split(' · ')[0])\n"
+             "finally:\n"
+             "    dock.ClaudeSession, p.session, p.info = was, before, info\n"
+             "    P.SetString('Model', old); p._apply_info(info)\n"
+             "_result = asked")
+    assert got == ["claude-opus-5-6", "Opus 5.6"]
+
+
 def test_a_permission_request_is_a_card_that_keeps_the_answer(panel):
     ev = dict(kind="permission_request", request_id="r1", tool="Bash", input=dict(command="ls <x>"),
               summary="Bash: ls <x>", suggestions=[])

@@ -137,7 +137,7 @@ def exact_name(model_id: Any) -> str | None:
 
 def _label(m: dict[str, Any]) -> str:
     """A list entry's name with its exact version. Claude Code may list only "Opus" or "Default"."""
-    label = str(m.get("displayName") or m.get("value") or "")
+    label = str(m.get("displayName") or m.get("value") or "").replace(" (recommended)", "")
     exact = exact_name(m.get("resolvedModel"))
     if not exact:
         described = re.match(r"\s*([A-Z][a-z]+ \d+(?:\.\d+)?)\s*·", str(m.get("description") or ""))
@@ -233,7 +233,7 @@ def _version(model_id: Any) -> tuple[str, tuple[int, int]] | None:
 
 def with_current(models: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """Claude Code's list, plus the current model of a family it only knows an older version of. An older
-    Claude Code runs a newer model when it gets the full ID."""
+    Claude Code runs a newer model when it gets the full ID. Default is the newest Opus."""
     newest: dict[str, tuple[int, int]] = {}
     for m in models:
         found = _version(m.get("resolvedModel"))
@@ -248,14 +248,33 @@ def with_current(models: list[dict[str, Any]]) -> list[dict[str, Any]]:
                                          "terminal brings the short names up to date.",
                           "supportsEffort": True, "supportedEffortLevels": ["low", "medium", "high", "xhigh", "max"]})
     at = next((i + 1 for i, m in enumerate(models) if m.get("value") == "default"), 0)
-    return [*models[:at], *extra, *models[at:]]
+    return _default_opus([*models[:at], *extra, *models[at:]])
+
+
+def _default_opus(models: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Default stands for the newest Opus, started by its ID: without one Claude Code takes the model it knows.
+    An account or platform without that Opus keeps Claude Code's own default."""
+    found = [(v[1], "[1m]" not in m["resolvedModel"], i) for i, m in enumerate(models)
+             if m.get("value") != "default" and (v := _version(m.get("resolvedModel"))) and v[0] == "opus"]
+    if not found:
+        return models
+    opus = models[max(found)[2]]
+    default = {**{k: v for k, v in opus.items() if k != "value"}, "value": "default", "displayName": "Default",
+               "runs": opus["resolvedModel"]}
+    return [default if m.get("value") == "default" else m for m in models]
+
+
+def model_to_start(chosen: str | None, models: list[dict[str, Any]]) -> str | None:
+    """What Claude Code is told to run for a choice in the list; None leaves it to Claude Code."""
+    if chosen and chosen != "default":
+        return chosen
+    return next((m.get("runs") for m in models if m.get("value") == "default"), None)
 
 
 def first_models(saved: str) -> list[dict[str, Any]]:
     """The list until Claude Code has sent its own: the current models by ID. The saved choice stays in it,
     or the first message would go to another model than the one picked."""
-    out: list[dict[str, Any]] = [{"value": "default", "displayName": "Default",
-                                  "description": "The model Claude Code recommends for your account"}]
+    out: list[dict[str, Any]] = [{"value": "default", "displayName": "Default"}]
     out += [{"value": i, "resolvedModel": i, "displayName": name, "description": what}
             for i, name, what in CURRENT_MODELS]
     if all(m["value"] != saved for m in out):
@@ -263,7 +282,7 @@ def first_models(saved: str) -> list[dict[str, Any]]:
         out.append({"value": saved, "resolvedModel": saved, "displayName": exact} if exact else
                    {"value": saved, "displayName": f"{saved.capitalize()} (latest)",
                     "description": "Which version this is shows here as soon as Claude Code has sent its model list"})
-    return out
+    return _default_opus(out)
 
 
 def listed_value(saved: str, models: list[dict[str, Any]]) -> str:

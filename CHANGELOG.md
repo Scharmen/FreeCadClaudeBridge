@@ -6,6 +6,7 @@
 - Three rarer ways to the same mix-up are closed: saving a new model could collect the chats of a closed one with the same internal name ("Unnamed"), a chat could move into a model opened later because Claude had used a document of that name before, and after Claude Code ended by itself a message could go to the model in front instead of the model of the chat on screen.
 - The menus have the look of the chat: the menu at the top right, the ones below the text field and in the chat list. The main menu is sorted into New, This conversation, account, settings and help; what concerns the account has a menu of its own.
 - The chat always says which model it is, with its version: "Opus 5.6" or "Opus 5.5", never only "Opus". That holds for the button below the text field, its menu and the list before Claude Code has answered for the first time. The line under each answer names the model that really gave it, and `/model opus 5.6` picks one by that name.
+- Default is Opus 5.6 now, and the menu says "Default · Opus 5.6" without "(recommended)". The chat asks Claude Code for that model by name; until now an older Claude Code started Opus 5.5. Accounts and platforms that do not offer it keep Claude Code's own default.
 
 ## 1.31.0 – the current files are always one click away
 

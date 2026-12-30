@@ -75,6 +75,7 @@ class ChatPanel(ComposerMixin, SidebarMixin, ApprovalsMixin, AttachmentsMixin, U
         self.setObjectName(OBJECT_NAME)
         self.session: ClaudeSession | None = None
         self.info: dict[str, Any] = _load_info()
+        self.info["models"] = usage.with_current(self.info.get("models") or [])    # saved by an older version, maybe
         self.perms: dict[str, dict[str, Any]] = {}       # open permission requests by request id
         self.session_always: set[str] = set()            # tools allowed for the rest of this session
         self.attachments: list[dict[str, Any]] = []      # files for the next message
@@ -442,9 +443,9 @@ class ChatPanel(ComposerMixin, SidebarMixin, ApprovalsMixin, AttachmentsMixin, U
             sid, cwd = main["id"], main["cwd"]                 # a new sub chat: the main chat's history, forked
         else:
             sid, cwd = None, self._doc_folder()
-        model = self.model_box.currentData() or None
+        model = self._model_to_start()
         effort = self.effort_box.currentData() or None
-        session = ClaudeSession(sid, self.mode(), cwd, model=None if model == "default" else model, effort=effort,
+        session = ClaudeSession(sid, self.mode(), cwd, model=model, effort=effort,
                                 permission_mode=self.pmode_box.currentData() or None,
                                 load_plugin_dir=_params().GetBool("LoadPluginDir", True), fork=fork, parent=self)
         self.outbox = []                                       # nothing from an earlier process is sent again
@@ -733,7 +734,7 @@ class ChatPanel(ComposerMixin, SidebarMixin, ApprovalsMixin, AttachmentsMixin, U
         self.effort_box.clear()
         known = self._auto_effort()
         chosen = self.model_box.currentData() or "default"
-        resolved = model.get("resolvedModel") or ""
+        resolved = model.get("resolvedModel") or self._model_to_start() or ""
         last = known.get(resolved) or known.get(chosen)
         auto_label, auto_tip = tips.effort_auto_item(last, resolved or chosen)
         self.effort_box.addItem(auto_label, "")
@@ -775,6 +776,10 @@ class ChatPanel(ComposerMixin, SidebarMixin, ApprovalsMixin, AttachmentsMixin, U
         idx = box.findData(value)
         box.setCurrentIndex(idx if idx >= 0 else 0)
 
+    def _model_to_start(self) -> str | None:
+        chosen = self.model_box.currentData() or "default"
+        return usage.model_to_start(chosen, self.info.get("models") or usage.first_models(chosen))
+
     def _on_model_changed(self, _i: int) -> None:
         value = self.model_box.currentData() or "default"
         _params().SetString("Model", value)
@@ -782,7 +787,7 @@ class ChatPanel(ComposerMixin, SidebarMixin, ApprovalsMixin, AttachmentsMixin, U
         self._fill_effort()
         self.effort_box.blockSignals(False)
         if self.session and self.session.running():
-            self.session.control("set_model", model=value)
+            self.session.control("set_model", model=self._model_to_start() or "default")
         self._update_mode_label()
 
     def _on_effort_changed(self, _i: int) -> None:

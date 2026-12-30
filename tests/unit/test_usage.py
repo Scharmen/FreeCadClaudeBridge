@@ -85,7 +85,7 @@ def test_plan_limits_are_shown_until_they_reset_and_survive_a_restart():
 
 def test_the_default_model_says_which_model_it_is():
     items = usage.model_items(MODELS)
-    assert items[0][0] == "Default (recommended) · Opus 5.5" and items[0][1] == "default"
+    assert items[0][0] == "Default · Opus 5.5" and items[0][1] == "default"
     assert "claude-opus-5-5" in items[0][2]
     assert items[2][0] == "Sonnet 5.5"
     odd = usage.model_items([{"value": "default", "resolvedModel": "claude-x-9", "displayName": "Default",
@@ -239,7 +239,7 @@ def test_a_list_that_lags_behind_gets_the_current_models_by_their_id():
     out = usage.with_current(MODELS)
     values = [m["value"] for m in out]
     assert values[0] == "default" and values[1:3] == ["claude-opus-5-6", "claude-sonnet-5-6"]
-    assert [m for m in out if m["value"] in ("default", "opus", "sonnet")] == MODELS[:3], "its own entries stay"
+    assert [m for m in out if m["value"] in ("opus", "sonnet")] == MODELS[1:3], "its own entries stay"
     assert "claude update" in out[1]["description"]
     assert usage.with_current(out) == out, "twice adds nothing"
 
@@ -277,7 +277,7 @@ def test_every_model_entry_names_its_exact_version():
               {"value": "best", "resolvedModel": "claude-fable-5-2", "displayName": "Best"},
               {"value": "mine", "resolvedModel": "my-gateway-model", "displayName": "Mine"}]
     assert [label for label, _, _ in usage.model_items(listed)] == [
-        "Default (recommended) · Opus 5.6", "Opus 5.6", "Opus 5.6 (1M context)", "Sonnet 5.5", "Haiku 5.5",
+        "Default · Opus 5.6", "Opus 5.6", "Opus 5.6 (1M context)", "Sonnet 5.5", "Haiku 5.5",
         "Opus 5", "Best · Fable 5.2", "Mine"]
 
 
@@ -309,3 +309,29 @@ def test_the_turn_knows_which_models_answered():
     assert u.turn_models([]) == "Opus 5.6, Sonnet 5.6"
     u.start_turn()
     assert u.turn_models([]) == "", "a new turn does not repeat the last one's model"
+
+
+def test_default_is_the_newest_opus_and_really_starts_it():
+    """Claude Code 2.1.332 starts Opus 5.5 when no model is named, so the panel names Opus 5.6."""
+    out = usage.with_current(MODELS)
+    assert usage.model_items(out)[0][:2] == ("Default · Opus 5.6", "default")
+    assert usage.model_to_start("default", out) == "claude-opus-5-6"
+    assert usage.model_to_start("sonnet", out) == "sonnet", "any other choice goes out as it is"
+    sonnet = [{"value": "default", "resolvedModel": "claude-sonnet-5-6", "displayName": "Default (recommended)"},
+              {"value": "opus[1m]", "resolvedModel": "claude-opus-5-6[1m]", "displayName": "Opus (1M context)"},
+              {"value": "opus", "resolvedModel": "claude-opus-5-6", "displayName": "Opus 5.6"}]
+    assert usage.model_to_start("default", usage.with_current(sonnet)) == "claude-opus-5-6"
+    newer = [MODELS[0], {"value": "opus", "resolvedModel": "claude-opus-6", "displayName": "Opus 6"}]
+    assert usage.model_items(usage.with_current(newer))[0][0] == "Default · Opus 6", "it never falls behind"
+    assert usage.model_to_start("default", usage.first_models("default")) == "claude-opus-5-6"
+
+
+def test_default_stays_claude_codes_own_where_opus_is_not_offered():
+    haiku = [{"value": "default", "resolvedModel": "claude-haiku-5-5", "displayName": "Default (recommended)"},
+             {"value": "haiku", "resolvedModel": "claude-haiku-5-5", "displayName": "Haiku 5.5"}]
+    bedrock = [{"value": "default", "resolvedModel": "us.anthropic.claude-opus-5-5-v1:0",
+                "displayName": "Default (recommended)"}]
+    for models, label in ((haiku, "Default · Haiku 5.5"), (bedrock, "Default · Opus 5.5")):
+        out = usage.with_current(models)
+        assert usage.model_items(out)[0][0] == label
+        assert usage.model_to_start("default", out) is None
