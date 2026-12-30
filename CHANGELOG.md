@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.31.1 – a chat stays with its model
 
 - A chat stays with its model. A click on a chat whose model was closed without saving, moved or deleted used to add it to the model in front, although it had nothing to do with it. Now the chat is only shown and asks where it should go on: in a new, empty model, in the one in front, or not at all. The same goes for chats from a terminal that name no FreeCAD file.
 - Three rarer ways to the same mix-up are closed: saving a new model could collect the chats of a closed one with the same internal name ("Unnamed"), a chat could move into a model opened later because Claude had used a document of that name before, and after Claude Code ended by itself a message could go to the model in front instead of the model of the chat on screen.
