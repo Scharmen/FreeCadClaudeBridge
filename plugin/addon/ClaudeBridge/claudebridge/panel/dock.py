@@ -33,7 +33,6 @@ from .attachments import AttachmentsMixin
 from .chat_view import ChatView
 from .claude_process import ClaudeSession
 from .common import (
-    FALLBACK_MODELS,
     LOCAL_COMMANDS,
     OBJECT_NAME,
     _doc_key,
@@ -632,10 +631,12 @@ class ChatPanel(ComposerMixin, SidebarMixin, ApprovalsMixin, AttachmentsMixin, U
         self._note("\n".join(lines))
 
     def _select(self, box: QtWidgets.QComboBox, value: str) -> None:
-        for i in range(box.count()):
-            if value.lower() in (str(box.itemData(i)).lower(), box.itemText(i).lower()):
-                box.setCurrentIndex(i)
-                return
+        wanted, rows = value.strip().lower(), range(box.count())
+        found = [i for i in rows if wanted in (str(box.itemData(i)).lower(), box.itemText(i).lower())]
+        found += [i for i in rows if box.itemText(i).lower().startswith(wanted + " ")]    # "opus": its first version
+        if found:
+            box.setCurrentIndex(found[0])
+            return
         self._note(f"Unknown value '{value}'.", error=True)
 
     def _print_export(self) -> None:
@@ -713,11 +714,12 @@ class ChatPanel(ComposerMixin, SidebarMixin, ApprovalsMixin, AttachmentsMixin, U
         for box in (self.model_box, self.effort_box, self.pmode_box):
             box.blockSignals(True)
         self.model_box.clear()
-        models = info.get("models") or FALLBACK_MODELS
+        saved = _params().GetString("Model", "default")
+        models = info.get("models") or usage.first_models(saved)
         for label, value, tip in usage.model_items(models):
             self.model_box.addItem(label, value)
             self.model_box.setItemData(self.model_box.count() - 1, tip, QtCore.Qt.ToolTipRole)
-        self._select_quiet(self.model_box, usage.listed_value(_params().GetString("Model", "default"), models))
+        self._select_quiet(self.model_box, usage.listed_value(saved, models))
         self._fill_effort()
         self._select_quiet(self.pmode_box, _params().GetString("PermissionMode", "default"))
         for box in (self.model_box, self.effort_box, self.pmode_box):
@@ -953,6 +955,8 @@ class ChatPanel(ComposerMixin, SidebarMixin, ApprovalsMixin, AttachmentsMixin, U
         if changed and not interrupted and not used_up:
             self._ask_feedback()
         parts = [f"Done in {dt:.0f} s"]
+        if answered := self.usage.turn_models(self.info.get("models") or []):
+            parts.append(answered)
         if self.turn_steps:
             parts.append(f"{self.turn_steps} step{'s' if self.turn_steps != 1 else ''}")
         if self.usage.turn_text():

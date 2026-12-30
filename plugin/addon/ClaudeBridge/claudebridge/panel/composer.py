@@ -207,6 +207,8 @@ class ComposerMixin:
         model = self.model_box.currentText().split(" · ")[-1]
         effort = self.effort_box.currentText().removeprefix("Effort: ").split("→")[-1].split("(")[0].strip()
         self.model_chip.setText(f"{model} · {effort}" if effort else model)
+        about = str(self.model_box.currentData(QtCore.Qt.ToolTipRole) or "")
+        self.model_chip.setToolTip("Model and effort (like /model and /effort)" + (f"\n{about}" if about else ""))
         auto = self.auto_btn.isChecked()
         self.mode_chip.setText("Allows everything" if auto else self.pmode_box.currentText())
         self.mode_chip.setToolTip(self.auto_btn.toolTip() if auto else

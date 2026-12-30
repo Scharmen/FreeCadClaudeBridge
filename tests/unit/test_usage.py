@@ -90,7 +90,7 @@ def test_the_default_model_says_which_model_it_is():
     assert items[2][0] == "Sonnet 5.5"
     odd = usage.model_items([{"value": "default", "resolvedModel": "claude-x-9", "displayName": "Default",
                               "description": "Recommended"}])
-    assert odd[0][0] == "Default · claude-x-9"
+    assert odd[0][0] == "Default · X 9"
     assert usage.model_name("claude-opus-5-5", MODELS) == "Opus 5.5"
 
 
@@ -264,3 +264,48 @@ def test_a_model_chosen_by_id_stays_chosen_when_it_gets_an_alias():
     assert usage.listed_value("claude-opus-5-6", now) == "opus"
     assert usage.listed_value("opus", now) == "opus" and usage.listed_value("gone", now) == "gone"
     assert usage.listed_value("default", now) == "default"
+
+
+def test_every_model_entry_names_its_exact_version():
+    """Some versions of Claude Code and other platforms list only "Opus"; the ID says which one it is."""
+    listed = [{"value": "default", "resolvedModel": "claude-opus-5-6", "displayName": "Default (recommended)"},
+              {"value": "opus", "resolvedModel": "claude-opus-5-6", "displayName": "Opus"},
+              {"value": "opus[1m]", "resolvedModel": "claude-opus-5-6[1m]", "displayName": "Opus (1M context)"},
+              {"value": "sonnet", "resolvedModel": "us.anthropic.claude-sonnet-5-5-v1:0", "displayName": "Sonnet"},
+              {"value": "haiku", "description": "Haiku 5.5 · Fastest for quick answers", "displayName": "Haiku"},
+              {"value": "claude-opus-5", "resolvedModel": "claude-opus-5", "displayName": "Opus 5"},
+              {"value": "best", "resolvedModel": "claude-fable-5-2", "displayName": "Best"},
+              {"value": "mine", "resolvedModel": "my-gateway-model", "displayName": "Mine"}]
+    assert [label for label, _, _ in usage.model_items(listed)] == [
+        "Default (recommended) · Opus 5.6", "Opus 5.6", "Opus 5.6 (1M context)", "Sonnet 5.5", "Haiku 5.5",
+        "Opus 5", "Best · Fable 5.2", "Mine"]
+
+
+def test_a_model_id_alone_gives_the_exact_name():
+    for model_id, name in (("claude-opus-5-6", "Opus 5.6"), ("claude-opus-5-5", "Opus 5.5"),
+                           ("claude-haiku-4-5-20251001", "Haiku 4.5"), ("claude-sonnet-4-20250514", "Sonnet 4"),
+                           ("claude-opus-5-6[1m]", "Opus 5.6 (1M context)"), ("my-gateway-model", "my-gateway-model")):
+        assert usage.model_name(model_id, []) == name
+
+
+def test_the_list_before_claude_code_answers_names_versions_too():
+    items = usage.model_items(usage.first_models("default"))
+    assert [i[1] for i in items] == ["default", *(m[0] for m in usage.CURRENT_MODELS)]
+    assert all(any(c.isdigit() for c in label) for label, value, _ in items if value != "default")
+    kept = usage.first_models("opus")
+    assert usage.listed_value("opus", kept) == "opus", "the saved choice is not swapped for another model"
+    assert usage.model_items(usage.first_models("claude-opus-5-5"))[-1][:2] == ("Opus 5.5", "claude-opus-5-5")
+
+
+def test_the_turn_knows_which_models_answered():
+    u = usage.Usage()
+    u.start_turn()
+    assert u.turn_models([]) == ""
+    for ev in feed(start("m1", 1000, "claude-opus-5-6"), start("m2", 1000, "claude-opus-5-6")):
+        u.on_event(ev)
+    assert u.turn_models([]) == "Opus 5.6"
+    for ev in feed(start("m3", 1000, "claude-sonnet-5-6")):
+        u.on_event(ev)
+    assert u.turn_models([]) == "Opus 5.6, Sonnet 5.6"
+    u.start_turn()
+    assert u.turn_models([]) == "", "a new turn does not repeat the last one's model"

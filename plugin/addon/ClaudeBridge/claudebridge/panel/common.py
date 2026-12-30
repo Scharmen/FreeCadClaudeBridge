@@ -27,14 +27,9 @@ MODE_LABELS = {"default": "Ask before acting", "acceptEdits": "Accept edits", "p
                "auto": "Auto", "bypassPermissions": "Bypass permissions"}
 
 
-FALLBACK_MODELS = [{"value": "default", "displayName": "Default"}, {"value": "opus", "displayName": "Opus"},
-                   {"value": "sonnet", "displayName": "Sonnet"}, {"value": "haiku", "displayName": "Haiku"},
-                   {"value": "fable", "displayName": "Fable"}]
-
-
 LOCAL_COMMANDS = [("clear", "Start a new conversation for this model"),
                   ("new", "Start a new conversation for this model"),
-                  ("model", "Switch the model, e.g. /model opus"), ("effort", "Set the effort, e.g. /effort high"),
+                  ("model", "Switch the model, e.g. /model opus 5.6"), ("effort", "Set the effort, e.g. /effort high"),
                   ("mode", "Permission mode: default, acceptEdits, plan, auto"),
                   ("desktop", "Open this conversation in the Claude Desktop app"),
                   ("sub", "Open a sub chat for one part, e.g. /sub Roof (no name: the selected part)"),

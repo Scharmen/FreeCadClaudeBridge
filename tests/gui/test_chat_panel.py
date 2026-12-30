@@ -596,6 +596,31 @@ def test_model_effort_and_permissions_are_chosen_in_the_chips(panel):
         py(PANEL + f"p._select_quiet(p.model_box, {old[0]!r})\np._select_quiet(p.effort_box, {old[1]!r})")
 
 
+def test_the_model_chip_and_menu_name_the_exact_version(panel):
+    """Not just "Opus": a list without versions, and the one before Claude Code has sent any."""
+    got = py(PANEL + "P = common._params()\nold, info = P.GetString('Model', 'default'), p.info\n"
+             "def seen():\n"
+             "    m = p.model_chip.menu(); p._fill_model_menu(m)\n"
+             "    texts = [a.text() for a in m.actions()]\n"
+             "    return [p.model_chip.text().split(' · ')[0], texts, p.model_chip.toolTip()]\n"
+             "try:\n"
+             "    P.SetString('Model', 'opus')\n"
+             "    p._apply_info(dict(models=[\n"
+             "        dict(value='default', displayName='Default', resolvedModel='claude-opus-5-6'),\n"
+             "        dict(value='opus', displayName='Opus', resolvedModel='claude-opus-5-5')]))\n"
+             "    listed = seen()\n"
+             "    P.SetString('Model', 'default'); p._apply_info({})\n"
+             "    p._select(p.model_box, 'opus 5.6'); first = seen()\n"
+             "    chosen = P.GetString('Model', '')\n"
+             "finally:\n"
+             "    P.SetString('Model', old); p._apply_info(info)\n"
+             "_result = [listed, first, chosen]")
+    listed, first, chosen = got
+    assert listed[0] == "Opus 5.5" and "Default · Opus 5.6" in listed[1] and "claude-opus-5-5" in listed[2]
+    assert first[0] == "Opus 5.6" and "Opus" not in first[1] and "Sonnet 5.6" in first[1]
+    assert chosen == "claude-opus-5-6"
+
+
 def test_a_permission_request_is_a_card_that_keeps_the_answer(panel):
     ev = dict(kind="permission_request", request_id="r1", tool="Bash", input=dict(command="ls <x>"),
               summary="Bash: ls <x>", suggestions=[])

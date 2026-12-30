@@ -43,12 +43,13 @@ class Usage:
         self.cost: float | None = None
         self._out: dict[str, int] = {}
         self._thinking: dict[str, int] = {}
+        self._models: list[str] = []
 
     def save(self) -> dict[str, Any]:
         return {"windows": self.windows, "seen_at": self.seen_at, "context_windows": self.windows_by_model}
 
     def start_turn(self) -> None:
-        self._out, self._thinking, self.cost = {}, {}, None
+        self._out, self._thinking, self._models, self.cost = {}, {}, [], None
 
     @property
     def turn_output(self) -> int:
@@ -68,6 +69,8 @@ class Usage:
                 self.context = int(ev["context"])
             if ev.get("model"):
                 self.model = ev["model"]
+                if self.model not in self._models:
+                    self._models.append(self.model)
         elif kind == "rate_limit" and ev.get("windows"):
             self.windows = dict(ev["windows"])
             self.seen_at = time.time() if now is None else now
@@ -77,6 +80,10 @@ class Usage:
                     self.windows_by_model[model] = int(mu["contextWindow"])
             if ev.get("cost_usd") is not None:
                 self.cost = float(ev["cost_usd"])
+
+    def turn_models(self, models: list[dict[str, Any]]) -> str:
+        """The model or models that really answered in this turn, by exact name."""
+        return ", ".join(dict.fromkeys(model_name(m, models) for m in self._models))
 
     def context_window(self) -> int | None:
         return self.windows_by_model.get(self.model)
@@ -119,31 +126,47 @@ class Usage:
         return "critical" if top >= CRITICAL else "warn" if top >= WARN else "ok"
 
 
+ANY_MODEL_ID = re.compile(r"claude-([a-z]+)-(\d+)(?:-(\d{1,2}))?(?!\d)")        # also inside other platforms' IDs
+
+
+def exact_name(model_id: Any) -> str | None:
+    """'Opus 5.6' of 'claude-opus-5-6' or 'us.anthropic.claude-opus-5-6-v1:0'; None if the ID names no version."""
+    m = ANY_MODEL_ID.search(str(model_id or ""))
+    return f"{m[1].capitalize()} {m[2]}{'.' + m[3] if m[3] else ''}" if m else None
+
+
+def _label(m: dict[str, Any]) -> str:
+    """A list entry's name with its exact version. Claude Code may list only "Opus" or "Default"."""
+    label = str(m.get("displayName") or m.get("value") or "")
+    exact = exact_name(m.get("resolvedModel"))
+    if not exact:
+        described = re.match(r"\s*([A-Z][a-z]+ \d+(?:\.\d+)?)\s*·", str(m.get("description") or ""))
+        exact = described[1] if described else None
+    if not exact or re.search(re.escape(exact) + r"(?![.\d])", label):
+        return label
+    family = exact.split()[0]
+    named = re.sub(rf"\b{family}\b(?! \d)", exact, label, count=1)
+    return named if named != label else f"{label} · {exact}"
+
+
 def model_name(model_id: str, models: list[dict[str, Any]]) -> str:
     """A model id's display name ('claude-opus-5-5' -> 'Opus 5.5'), or the id."""
     for m in models:
         if m.get("value") != "default" and m.get("resolvedModel") == model_id and m.get("displayName"):
-            return str(m["displayName"])
-    for m in models:
-        desc = str(m.get("description") or "")
-        if m.get("resolvedModel") == model_id and "·" in desc:
-            return desc.split("·")[0].strip()
-    return model_id
+            return _label(m)
+    exact = exact_name(model_id)
+    return (exact + (" (1M context)" if "[1m]" in model_id else "")) if exact else model_id
 
 
 def model_items(models: list[dict[str, Any]]) -> list[tuple[str, str, str]]:
-    """(label, value, tooltip) per model; the default says which model it currently is."""
+    """(label, value, tooltip) per model; every label says which version it is."""
     out = []
     for m in models:
-        value = str(m.get("value") or "")
-        label = str(m.get("displayName") or value)
         tip = str(m.get("description") or "")
         resolved = m.get("resolvedModel")
-        if value == "default" and resolved:
-            label += f" · {model_name(resolved, models)}"
         if resolved:
             tip = (tip + "\n" if tip else "") + f"Model ID: {resolved}"
-        out.append((label, value, tip))
+        out.append((_label(m), str(m.get("value") or ""), tip))
     return out
 
 
@@ -226,6 +249,21 @@ def with_current(models: list[dict[str, Any]]) -> list[dict[str, Any]]:
                           "supportsEffort": True, "supportedEffortLevels": ["low", "medium", "high", "xhigh", "max"]})
     at = next((i + 1 for i, m in enumerate(models) if m.get("value") == "default"), 0)
     return [*models[:at], *extra, *models[at:]]
+
+
+def first_models(saved: str) -> list[dict[str, Any]]:
+    """The list until Claude Code has sent its own: the current models by ID. The saved choice stays in it,
+    or the first message would go to another model than the one picked."""
+    out: list[dict[str, Any]] = [{"value": "default", "displayName": "Default",
+                                  "description": "The model Claude Code recommends for your account"}]
+    out += [{"value": i, "resolvedModel": i, "displayName": name, "description": what}
+            for i, name, what in CURRENT_MODELS]
+    if all(m["value"] != saved for m in out):
+        exact = exact_name(saved)
+        out.append({"value": saved, "resolvedModel": saved, "displayName": exact} if exact else
+                   {"value": saved, "displayName": f"{saved.capitalize()} (latest)",
+                    "description": "Which version this is shows here as soon as Claude Code has sent its model list"})
+    return out
 
 
 def listed_value(saved: str, models: list[dict[str, Any]]) -> str:
