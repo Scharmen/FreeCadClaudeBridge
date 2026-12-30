@@ -166,7 +166,8 @@ class ClaudeRun(QtCore.QObject):
         if self.mode == "api_key":
             key = secrets.get_api_key()
             if not key:
-                self.failed.emit("API key mode is selected but no key is stored. Use the … menu → Set API key.")
+                self.failed.emit("API key mode is selected but no key is stored. Use the … menu → "
+                                 "Claude account → Set API key.")
                 return
             env["ANTHROPIC_API_KEY"] = key
         plugin_dir = paths.load_config().get("plugin_root") if self.load_plugin_dir else None
@@ -270,7 +271,8 @@ class ClaudeSession(QtCore.QObject):
         if self.mode == "api_key":
             key = secrets.get_api_key()
             if not key:
-                self.failed.emit("API key mode is selected but no key is stored. Use the … menu → Set API key.")
+                self.failed.emit("API key mode is selected but no key is stored. Use the … menu → "
+                                 "Claude account → Set API key.")
                 return False
             env["ANTHROPIC_API_KEY"] = key
         from ..bridge import learning

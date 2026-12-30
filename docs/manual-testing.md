@@ -74,7 +74,7 @@ In Claude Code (FreeCAD still open):
 
 ## 6. API key mode
 
-1. In the panel: **… → Use API key**, paste the key.
+1. In the panel: **… → Claude account → API key**, paste the key.
 2. Check where it went:
    - Windows: `cmdkey /list:freecad-bridge-anthropic-api-key` lists one entry.
    - Ubuntu: `secret-tool lookup service freecad-bridge-anthropic-api-key account $USER` prints the key. (Without `libsecret-tools` the fallback is `~/.local/state/freecad-bridge/api_key` with permissions 600; note which one you got.)
