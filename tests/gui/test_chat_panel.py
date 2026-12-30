@@ -785,3 +785,17 @@ def test_a_model_saved_by_claude_counts_as_saved_in_freecad(panel, tmp_path):
     assert py(changed) is True
     client.call("document", {"action": "save", "name": DOC})
     assert py(changed) is False
+
+
+def test_the_menus_look_like_the_chat_and_are_sorted(panel):
+    look = PANEL + ("m = p.menu_btn.menu()\nm.aboutToShow.emit()\n"
+                    "_result = dict(sheet=m.styleSheet(), "
+                    "on={a.text(): a.isEnabled() for a in m.actions() if a.text()}, "
+                    "account=[a.text() for a in p.account_menu.actions() if a.text()])")
+    got = py(look)
+    assert py(PANEL + "_result = p.colors['card']") in got["sheet"], "the colours of the chat, not the system's"
+    assert not got["on"]["Rename…"] and not got["on"]["Delete…"], "there is no conversation yet"
+    assert got["on"]["Settings…"] and "Remove stored API key" in got["account"]
+    assert len(got["on"]) <= 14, "account questions have a menu of their own"
+    py(PANEL + f"p.store.add(p.current_key, {LOST!r}, 'Lamp', '/tmp')")
+    assert py(look)["on"]["Rename…"]

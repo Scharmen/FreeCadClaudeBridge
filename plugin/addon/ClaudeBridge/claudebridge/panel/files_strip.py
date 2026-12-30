@@ -12,7 +12,7 @@ import FreeCADGui as Gui
 from PySide import QtCore, QtWidgets
 
 from ..bridge import projects
-from . import icons
+from . import icons, menus
 from .common import NO_DOC, _when
 
 LOOK_EVERY = 3.0       # seconds between two looks at the model's folder
@@ -67,7 +67,7 @@ class FilesStripMixin:
         lay.addWidget(self.export_row_box)
         self.model_link.clicked.connect(lambda *_: self._file_clicked([self.model_file]))
         self.export_link.clicked.connect(lambda *_: self._file_clicked(self.shown_exports))
-        self.export_menu = QtWidgets.QMenu(self)
+        self.export_menu = menus.new(self)
         self.export_menu.setToolTipsVisible(True)
         self.model_file = ""
         self.shown_exports: list[str] = []
@@ -127,6 +127,8 @@ class FilesStripMixin:
             state = "Not saved yet"
         elif gui is not None and gui.Modified:
             state = "Unsaved changes"
+        elif doc is None and self.looked and not stamp:
+            state = "File not found"
         else:
             state = f"saved {_when(stamp, short=True)}" if stamp else ""
         self.model_state.setText(state)

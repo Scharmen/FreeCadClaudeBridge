@@ -149,3 +149,22 @@ def window_sheet(t: dict[str, str], images: str) -> str:
     background: none; }}
 {w} QScrollBar::add-page:vertical, {w} QScrollBar::sub-page:vertical {{ background: transparent; }}
 """
+
+
+def menu_sheet(t: dict[str, str], images: str) -> str:
+    """For the chat's menus (menus.py)."""
+    pics = images.replace("\\", "/")
+    return f"""
+QMenu {{ background: {t['card']}; color: {t['text']}; border: 1px solid {t['line']}; border-radius: 10px;
+    padding: 6px; margin: 0; }}
+QMenu::item {{ background: transparent; color: {t['text']}; border: none; border-radius: 6px;
+    padding: 6px 26px 6px 10px; margin: 0; min-width: 150px; }}
+QMenu::item:selected {{ background: {t['hover']}; color: {t['text']}; }}
+QMenu::item:disabled {{ background: transparent; color: {t['muted']}; }}
+QMenu::icon {{ padding-left: 8px; }}
+QMenu::separator {{ height: 1px; background: {t['line']}; margin: 6px 8px; }}
+QMenu::right-arrow {{ image: url("{pics}/right.png"); width: 12px; height: 12px; margin-right: 8px; }}
+QMenu::indicator {{ width: 14px; height: 14px; margin-left: 8px; }}
+QMenu::indicator:checked {{ image: url("{pics}/tick.png"); }}
+QMenu::indicator:unchecked {{ image: none; }}
+"""

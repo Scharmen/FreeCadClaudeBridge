@@ -154,6 +154,8 @@ class ResumeMixin:
         if by_itself and sid not in limits.load(self._parked_path(), 0):
             self._forget_parked(sid, "Continued in another FreeCAD window.")
             return
+        if not self._model_ready():
+            return
         e = self.parked[sid]
         session = self._ensure_session()
         if session is None:                       # the reason is in the chat; do not ask twice a second

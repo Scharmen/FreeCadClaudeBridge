@@ -14,7 +14,20 @@ import FreeCADGui as Gui
 from PySide import QtCore, QtGui, QtWidgets
 
 from ..bridge import paths
-from . import activity, chatlog, conversations, debuglog, dropping, look, secrets, sources, tips, usage, window
+from . import (
+    activity,
+    chatlog,
+    conversations,
+    debuglog,
+    dropping,
+    look,
+    menus,
+    secrets,
+    sources,
+    tips,
+    usage,
+    window,
+)
 from .approvals import ApprovalsMixin
 from .attachments import AttachmentsMixin
 from .chat_view import ChatView
@@ -52,10 +65,11 @@ from .stream import (
 )
 from .updater import UpdatesMixin
 from .widgets import _ActiveDocWatcher
+from .without_model import WithoutModelMixin
 
 
 class ChatPanel(ComposerMixin, SidebarMixin, ApprovalsMixin, AttachmentsMixin, UpdatesMixin, SignInMixin, SavingMixin,
-                ResultsMixin, ResumeMixin, ExportMixin, FilesStripMixin,
+                ResultsMixin, ResumeMixin, ExportMixin, FilesStripMixin, WithoutModelMixin,
                 QtWidgets.QDockWidget):
     def __init__(self, parent: Any = None) -> None:
         super().__init__("Claude", parent)
@@ -221,33 +235,46 @@ class ChatPanel(ComposerMixin, SidebarMixin, ApprovalsMixin, AttachmentsMixin, U
         return _params().GetString("AuthMode", "subscription")
 
     def _build_menu(self) -> QtWidgets.QMenu:
-        menu = QtWidgets.QMenu(self)
         from .. import __version__
-        menu.addAction(f"ClaudeBridge {__version__}").setEnabled(False)
-        menu.addAction("Check for updates…").triggered.connect(lambda: self.check_for_updates(manual=True))
+
+        menu = menus.new(self)
+        menus.heading(menu, "New")
+        menus.add(menu, "New model", self.new_model, "print", "An empty file with its own chat")
+        menus.add(menu, "New conversation", self.new_conversation, "plus", "Start afresh about this model")
+        menus.add(menu, "New sub chat", self.new_whole_sub, "chat", "Knows what the main chat of this model knows")
         menu.addSeparator()
-        group = QtGui.QActionGroup(menu) if hasattr(QtGui, "QActionGroup") else QtWidgets.QActionGroup(menu)
-        self.act_sub = menu.addAction("Use Claude subscription")
-        self.act_key = menu.addAction("Use API key")
-        for act, mode in ((self.act_sub, "subscription"), (self.act_key, "api_key")):
+        menus.heading(menu, "This conversation")
+        self.chat_actions = [
+            menus.add(menu, "Rename…", self.rename_conversation, "edit"),
+            menus.add(menu, "Open in Claude Desktop", self.open_in_desktop, "open"),
+            menus.add(menu, "Delete…", self.delete_conversation, "trash")]
+        menu.addSeparator()
+        account = self.account_menu = menus.new(self, "Claude account")
+        account.menuAction().setProperty("line_icon", "user")
+        menu.addMenu(account)
+        menus.heading(account, "Claude works with")
+        group = QtGui.QActionGroup(account) if hasattr(QtGui, "QActionGroup") else QtWidgets.QActionGroup(account)
+        self.act_sub = menus.add(account, "Claude subscription", lambda: self.set_mode("subscription"))
+        self.act_key = menus.add(account, "API key (pay as you go)", lambda: self.set_mode("api_key"))
+        for act in (self.act_sub, self.act_key):
             act.setCheckable(True)
             group.addAction(act)
-            act.triggered.connect(lambda _=False, m=mode: self.set_mode(m))
+        account.addSeparator()
+        menus.add(account, "Sign in to Claude…", lambda: self.ask_sign_in(expired=False), "user")
+        menus.add(account, "Set API key…", self.ask_api_key, "key")
+        menus.add(account, "Remove stored API key", self.clear_api_key, "trash")
+        menus.add(menu, "Settings…", self._open_settings, "settings")
         menu.addSeparator()
-        menu.addAction("Sign in to Claude…").triggered.connect(lambda: self.ask_sign_in(expired=False))
-        menu.addAction("Set API key…").triggered.connect(lambda *_: self.ask_api_key())
-        menu.addAction("Remove stored API key").triggered.connect(self.clear_api_key)
-        menu.addSeparator()
-        menu.addAction("New model").triggered.connect(lambda: self.new_model())
-        menu.addAction("New sub chat").triggered.connect(lambda: self.new_whole_sub())
-        menu.addAction("New conversation for this model").triggered.connect(self.new_conversation)
-        menu.addAction("Rename conversation…").triggered.connect(self.rename_conversation)
-        menu.addAction("Delete conversation…").triggered.connect(self.delete_conversation)
-        menu.addAction("Open in Claude Desktop").triggered.connect(self.open_in_desktop)
-        menu.addSeparator()
-        menu.addAction("Settings…").triggered.connect(self._open_settings)
-        menu.addAction("Create debug report…").triggered.connect(self.create_debug_report)
+        menus.add(menu, "Check for updates…", lambda: self.check_for_updates(manual=True), "refresh")
+        menus.add(menu, "Create debug report…", self.create_debug_report, "file")
+        menus.heading(menu, f"ClaudeBridge {__version__}")
+        menu.aboutToShow.connect(self._ready_menu)
         return menu
+
+    def _ready_menu(self) -> None:
+        """What needs a conversation is grey until there is one."""
+        for act in self.chat_actions:
+            act.setEnabled(self.store.active(self.current_key) is not None)
 
     def set_mode(self, mode: str) -> None:
         if mode == "api_key" and not secrets.get_api_key():
@@ -359,6 +386,8 @@ class ChatPanel(ComposerMixin, SidebarMixin, ApprovalsMixin, AttachmentsMixin, U
             self.update_addon()
         elif url.scheme() == "sub":
             self.new_sub_chat(rest)
+        elif url.scheme() == "alone":
+            QtCore.QTimer.singleShot(0, lambda: self._on_alone_link(rest))
         elif url.scheme() == "restorecopy":
             self._open_safety_copy(QtCore.QUrl.fromPercentEncoding(rest.encode("utf-8")))
         elif url.scheme() in ("open", "reveal"):
@@ -441,6 +470,8 @@ class ChatPanel(ComposerMixin, SidebarMixin, ApprovalsMixin, AttachmentsMixin, U
         if slash and self._local_command(*slash):
             self.input.clear()
             return
+        if not (self.session and self.session.running()) and not self._model_ready():
+            return                                 # the text stays in the field until the chat has a model
         if not slash and echo and self._sub_starts_now():
             # a new sub chat forks its main chat, whole history included: compact it first, then send this
             self.input.clear()
@@ -470,8 +501,6 @@ class ChatPanel(ComposerMixin, SidebarMixin, ApprovalsMixin, AttachmentsMixin, U
         self._render_attachments()
         self.last_text = text
         self._note_pending_update()
-        if not (self.session and self.session.running()):
-            self.current_key = _doc_key()      # a running session belongs to its model, whatever is in front now
         queued = self._working()
         session = self._ensure_session()
         if session is None:

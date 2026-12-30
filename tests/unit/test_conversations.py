@@ -289,3 +289,11 @@ def test_recap_of_a_chat_whose_session_is_gone():
     long = conv.recap("FIRST WISH " + "x" * 50000 + " LAST ANSWER")
     assert len(long) < 16000
     assert "FIRST WISH" in long and "LAST ANSWER" in long and "left out" in long
+
+
+def test_sub_chats_not_started_yet_follow_a_model_that_is_saved(tmp_path):
+    store = conv.Store(tmp_path)
+    store.add("unsaved:a", "m", "Lamp", "/h")
+    store.add_pending_sub("unsaved:a", "m", {"name": "Rim", "label": "Rim"})
+    store.rekey("unsaved:a", "/m/Lamp.FCStd")
+    assert [p["part"]["name"] for p in store.pending_subs("/m/Lamp.FCStd")] == ["Rim"]

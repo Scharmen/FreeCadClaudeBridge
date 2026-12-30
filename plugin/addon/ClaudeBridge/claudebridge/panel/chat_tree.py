@@ -15,6 +15,7 @@ from typing import Any
 from .conversations import Store
 
 CURRENT, OPEN, CLOSED, FOLDER = "Current model", "Other open models", "Closed models", "Other chats in this folder"
+MISSING = "Its model is not open"
 
 
 @dataclass
@@ -82,7 +83,9 @@ def _model_rows(store: Store, key: str, label: str, here: bool, is_open: bool, f
     items = store.items(key)
     latest = max((c.get("updated") or c.get("created", 0) for c in items), default=0)
     place = "Never saved" if key.startswith("unsaved:") else "" if key.startswith("<") else key
-    state = "Current model" if here else "Open" if is_open else "Closed; a click on one of its chats opens it"
+    state = "Open" if is_open else "Closed; a click on one of its chats opens it"
+    if here:
+        state = "Current model" if is_open else MISSING
     tip = "\n".join(t for t in (label, place, state, _count(len(items), "chat") if items else "") if t)
     side = when(latest) if folded and latest else ""
     rows = [Row("model", label, side, ("model", key), tip, here, folded)]
@@ -109,15 +112,16 @@ def _model_rows(store: Store, key: str, label: str, here: bool, is_open: bool, f
 def rows(store: Store, current: str, is_open: Callable[[str], bool], when: Callable[[float], str],
          folds: dict[str, bool] | None = None, others: list[dict[str, Any]] | None = None) -> list[Row]:
     """The whole list. `folds` holds what the user folded or unfolded; closed models start folded."""
-    groups: dict[str, list[Row]] = {CURRENT: [], OPEN: [], CLOSED: []}
+    groups: dict[str, list[Row]] = {CURRENT: [], MISSING: [], OPEN: [], CLOSED: []}
     keys = [g["key"] for g in store.groups(current)]
     names = _names(store, keys)
     for key in keys:
         here = key == current
-        opened = here or is_open(key)
-        folded = (folds or {}).get(key, not opened)
-        groups[CURRENT if here else OPEN if opened else CLOSED] += _model_rows(store, key, names[key], here, opened,
-                                                                                         folded, when)
+        gone = here and not is_open(key) and not key.startswith("<")         # a chat shown without its model
+        opened = is_open(key)
+        folded = (folds or {}).get(key, not (here or opened))
+        group = MISSING if gone else CURRENT if here else OPEN if opened else CLOSED
+        groups[group] += _model_rows(store, key, names[key], here, not gone and (here or opened), folded, when)
     out = []
     for title, found in groups.items():
         if found:
@@ -125,6 +129,6 @@ def rows(store: Store, current: str, is_open: Callable[[str], bool], when: Calla
     if others:
         out.append(Row("section", FOLDER, tip="Started in a terminal or the Claude Desktop app"))
         out += [Row("chat", i["title"], " · ".join(p for p in (i["source"] or "Session", when(i["updated"])) if p),
-                    ("ext", i), f"{i['title']}\nStarted in: {i['source'] or '?'}\nClick to continue it here")
+                    ("ext", i), f"{i['title']}\nStarted in: {i['source'] or '?'}\nClick to open it")
                 for i in others]
     return out

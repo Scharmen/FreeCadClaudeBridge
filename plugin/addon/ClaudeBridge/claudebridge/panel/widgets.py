@@ -26,9 +26,16 @@ class _ActiveDocWatcher:
         QtCore.QTimer.singleShot(0, self.panel.switch_document)
 
     def slotDeletedDocument(self, doc: Any) -> None:  # noqa: N802
+        self._forget(doc.Name)
         QtCore.QTimer.singleShot(0, self.panel.switch_document)
 
+    def _forget(self, name: str) -> None:
+        """The next document with this name ("Unnamed", mostly) is another one."""
+        self.panel.doc_keys.pop(name, None)
+        self.panel.created_in_turn.discard(name)
+
     def slotCreatedDocument(self, doc: Any) -> None:  # noqa: N802
+        self._forget(doc.Name)
         if self.panel._working():             # Claude made it: the conversation follows into it
             self.panel.created_in_turn.add(doc.Name)
 

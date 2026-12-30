@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- A chat stays with its model. A click on a chat whose model was closed without saving, moved or deleted used to add it to the model in front, although it had nothing to do with it. Now the chat is only shown and asks where it should go on: in a new, empty model, in the one in front, or not at all. The same goes for chats from a terminal that name no FreeCAD file.
+- Three rarer ways to the same mix-up are closed: saving a new model could collect the chats of a closed one with the same internal name ("Unnamed"), a chat could move into a model opened later because Claude had used a document of that name before, and after Claude Code ended by itself a message could go to the model in front instead of the model of the chat on screen.
+- The menus have the look of the chat: the menu at the top right, the ones below the text field and in the chat list. The main menu is sorted into New, This conversation, account, settings and help; what concerns the account has a menu of its own.
+
 ## 1.31.0 – the current files are always one click away
 
 - The chat always links the current files of the model it is about: two lines under the title show the model file and its newest print or CAD files, and follow when you switch to another model. A click shows the file in Finder or Explorer; several files made together open as a list. The lines also say when the model has changes that are not saved, and when the print files are older than the model.

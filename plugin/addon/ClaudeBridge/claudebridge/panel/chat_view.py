@@ -13,7 +13,7 @@ from typing import Any
 
 from PySide import QtCore, QtGui, QtWidgets
 
-from . import chatlog, icons, look
+from . import chatlog, icons, look, menus
 from .tips import button_tip
 from .widgets import _DropMixin
 
@@ -284,6 +284,7 @@ class Text(QtWidgets.QTextBrowser):
         if self.markdown:
             menu.addAction("Copy this answer").triggered.connect(lambda: clip.setText(self.markdown))
         menu.addAction("Copy the whole chat").triggered.connect(lambda: clip.setText(self.view.toPlainText()))
+        menus.dress(menus.round_off(menu), self.view.theme)
         menu.popup(e.globalPos())
 
 

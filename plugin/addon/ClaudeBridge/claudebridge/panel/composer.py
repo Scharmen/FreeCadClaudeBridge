@@ -7,7 +7,7 @@ from typing import Any
 
 from PySide import QtCore, QtGui, QtWidgets
 
-from . import icons, look, skin, tips
+from . import icons, look, menus, skin, tips
 from .common import MODE_LABELS, _params
 from .stream import PERMISSION_MODES
 from .widgets import _Input
@@ -128,18 +128,13 @@ class ComposerMixin:
         row.setSpacing(2)
         self.add_btn = self._icon_button("plus", "Add files or a picture of the 3D view")
         self.add_btn.setPopupMode(QtWidgets.QToolButton.InstantPopup)
-        add = QtWidgets.QMenu(self)
-        add.setToolTipsVisible(True)
-        self.add_actions = []
+        add = menus.new(self)
         for icon, label, tip, run in (
                 ("clip", "Attach files…", "Pictures, PDFs and text files are sent with their content, CAD files can "
                                           "be imported. Dropping or pasting files works too.", self.attach_files),
                 ("camera", "Picture of the 3D view", "Shows the current 3D view in the conversation",
                  self.insert_view_image)):
-            act = add.addAction(label)
-            act.setToolTip(tip)
-            act.triggered.connect(lambda _=False, r=run: r())
-            self.add_actions.append((act, icon))
+            menus.add(add, label, run, icon, tip)
         self.add_btn.setMenu(add)
         row.addWidget(self.add_btn)
 
@@ -174,8 +169,7 @@ class ComposerMixin:
         btn.setToolTip(tip)
         btn.setCursor(QtCore.Qt.PointingHandCursor)
         btn.setPopupMode(QtWidgets.QToolButton.InstantPopup)
-        menu = QtWidgets.QMenu(self)
-        menu.setToolTipsVisible(True)
+        menu = menus.new(self)
         menu.aboutToShow.connect(lambda: fill(menu))
         fill_first = QtGui.QAction("…", menu)                  # an empty menu would never be about to show
         menu.addAction(fill_first)
@@ -192,10 +186,10 @@ class ComposerMixin:
 
     def _fill_model_menu(self, menu: Any) -> None:
         menu.clear()
-        menu.addAction("Model").setEnabled(False)
+        menus.heading(menu, "Model")
         self._choices(menu, self.model_box)
         menu.addSeparator()
-        menu.addAction("Effort: how long Claude thinks").setEnabled(False)
+        menus.heading(menu, "Effort: how long Claude thinks")
         self._choices(menu, self.effort_box)
 
     def _fill_mode_menu(self, menu: Any) -> None:
@@ -268,9 +262,6 @@ class ComposerMixin:
         for btn, name in self.icon_buttons:
             icons.put(btn, name, self.colors["muted"])
         self._color_files_strip()
-        if icons.available():
-            for act, name in self.add_actions:
-                act.setIcon(QtGui.QIcon(icons.pixmap(name, self.colors["muted"])))
         self.conv_list.itemDelegate().colors = self.colors
         self.view.set_theme(self.colors)
         self._update_send()

@@ -17,8 +17,9 @@ def _store(tmp_path):
     return store
 
 
-def _rows(store, folds=None, others=None, current=LAMP):
-    return chat_tree.rows(store, current, lambda k: k == STAND, lambda t: f"t{t:g}", folds, others)
+def _rows(store, folds=None, others=None, current=LAMP, gone=False):
+    return chat_tree.rows(store, current, lambda k: k in (STAND, current) and not gone,
+                          lambda t: f"t{t:g}", folds, others)
 
 
 def test_models_are_sorted_into_current_open_and_closed(tmp_path):
@@ -90,3 +91,9 @@ def test_a_chat_named_after_the_compact_command_gets_its_real_name_back(tmp_path
     store = conv.Store(tmp_path)
     assert store.find(STAND, "a")["title"] == "Build a lamp"
     assert store.find(CAR, "b")["title"] == "Conversation"
+
+
+def test_a_chat_shown_without_its_model_says_so(tmp_path):
+    rows = _rows(_store(tmp_path), gone=True)
+    assert [r.text for r in rows[:3]] == [chat_tree.MISSING, "Lamp", "Build a lamp"]
+    assert chat_tree.CURRENT not in [r.text for r in rows] and chat_tree.MISSING in rows[1].tip

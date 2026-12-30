@@ -435,6 +435,11 @@ class Store:
         target["items"] = target.get("items", []) + [c for c in moved.get("items", [])
                                                       if c["id"] not in {i["id"] for i in target.get("items", [])}]
         target["active"] = moved.get("active") or target.get("active")
+        for part in ("pending_subs", "order"):                   # sub chats not started yet, and the user's order
+            if moved.get(part):
+                target[part] = target.get(part, []) + [x for x in moved[part] if x not in target.get(part, [])]
+        if moved.get("pending_open") and not target.get("active"):
+            target["pending_open"] = moved["pending_open"]
         if moved.get("label") and not target.get("label"):
             target["label"] = moved["label"]
         self._save()

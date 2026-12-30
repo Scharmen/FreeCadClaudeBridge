@@ -10,7 +10,7 @@ import FreeCAD as App
 import FreeCADGui as Gui
 from PySide import QtCore, QtGui, QtWidgets
 
-from . import chat_tree, chatlog, conversations, debuglog, look, window
+from . import chat_tree, chatlog, conversations, debuglog, look, menus, window
 from .common import (
     _doc_key,
     _history_path,
@@ -171,6 +171,7 @@ class SidebarMixin:
             self._note("Redrawn from the session file (it continued outside this panel).")
         else:
             self.view.setHtml(saved)
+        self._close_model_card()
         self.refresh_conversations()
 
     def _on_conversation_item(self, item: QtWidgets.QListWidgetItem) -> None:
@@ -190,7 +191,7 @@ class SidebarMixin:
 
     def _open_conversation(self, key: str, sid: str) -> None:
         """A conversation from the list: in this project switch to it; in another project bring that
-        document up (opening its file if needed); a closed unsaved document's conversation comes here."""
+        document up (opening its file if needed). One whose model is not there is shown and stays where it is."""
         if key == self.current_key:
             self._choose("doc", sid)
             return
@@ -199,22 +200,11 @@ class SidebarMixin:
             self.refresh_conversations()
             return
         self.store.set_active(key, sid)
-        doc = self._doc_for_key(key)
-        if doc is None and not key.startswith(("unsaved:", "<")) and os.path.isfile(key):
-            doc = self._open_model(key)
+        doc = self._open_or_show(key)
         if doc is not None:
-            if doc_key(doc) != key:                    # the file opened under another spelling of its path
-                self.store.rekey(key, doc_key(doc))
             self._bring_up(doc)
             QtCore.QTimer.singleShot(0, self.switch_document)
             QtCore.QTimer.singleShot(0, self._focus_conversation)
-        else:
-            _save_history(self._hist_key(), self.view.toHtml())
-            self._close_session()
-            self.store.move(key, self.current_key, sid)
-            self._render_active()
-            self._note(f"Its document ({self.store.label(key)}) is no longer open; the conversation continues "
-                       "here.")
 
     def _open_external(self, info: dict[str, Any]) -> None:
         """A session not linked to a document yet (terminal, Desktop app, an older panel): open the model it
@@ -229,7 +219,10 @@ class SidebarMixin:
         model = conversations.session_model(path, ignore=(bpaths.bridge_dir(),)) if path else None
         doc = self._open_model(model) if model else None
         if doc is None:
-            self._choose("ext", info)                  # no model found: it continues with the current document
+            key = f"unsaved:{info['id']}"              # no model found: it gets a place of its own in the list
+            self.store.add(key, info["id"], info["title"], info.get("cwd") or self._doc_folder())
+            self.store.set_label(key, info["title"])
+            QtCore.QTimer.singleShot(0, lambda: self._show_without_model(key))
             return
         _save_history(self._hist_key(), self.view.toHtml())
         self._close_session()
@@ -239,7 +232,7 @@ class SidebarMixin:
         self._bring_up(doc)
         QtCore.QTimer.singleShot(0, self.switch_document)
 
-    def _open_model(self, path: str) -> Any:
+    def _open_model(self, path: str, tell: bool = True) -> Any:
         """The open document of a FreeCAD file, opening it if needed (None if it cannot be opened).
         Gui.open does nothing when called from code in FreeCAD 1.1, so App.openDocument it is."""
         want = os.path.normcase(os.path.realpath(path))
@@ -249,7 +242,9 @@ class SidebarMixin:
         try:
             return App.openDocument(path)
         except Exception as exc:  # noqa: BLE001 (a broken or locked file)
-            self._note(f"Could not open {path}: {exc}", error=True)
+            debuglog.log("open_failed", path=path, error=str(exc))
+            if tell:
+                self._note(f"Could not open {path}: {exc}", error=True)
             return None
 
     def _bring_up(self, doc: Any) -> None:
@@ -271,13 +266,13 @@ class SidebarMixin:
         if data[0] == "model":
             chat = self.store.active(data[1]) or next((c for c, depth in self.store.nested(data[1]) if not depth), None)
             if data[1] != self.current_key and chat:
-                menu = QtWidgets.QMenu(self)
+                menu = menus.new(self)
                 menu.addAction("Open this model").triggered.connect(
                     lambda: self._open_conversation(data[1], chat["id"]))
                 menu.exec(self.conv_list.viewport().mapToGlobal(pos))
             return
         if data[0] == "pendsub":
-            menu = QtWidgets.QMenu(self)
+            menu = menus.new(self)
             menu.addAction("Open").triggered.connect(lambda: self._open_pending_sub(data[1], data[2], data[3]))
             menu.addAction("Remove this sub chat").triggered.connect(
                 lambda: (self.store.discard_pending_sub(data[1], data[2], data[3]), self._render_active()))
@@ -289,13 +284,15 @@ class SidebarMixin:
                 return
             self._choose("doc", data[2])
         else:
-            self._choose(*data)
+            self._open_external(data[1])
+            return
         item_data = self.store.active(self.current_key)
         if not item_data:
             return
-        menu = QtWidgets.QMenu(self)
-        sub_menu = menu.addMenu("New sub chat for part")
-        sub_menu.setToolTipsVisible(True)
+        menu = menus.new(self)
+        sub_menu = menus.new(self, "New sub chat for part")
+        sub_menu.menuAction().setProperty("line_icon", "chat")
+        menu.addMenu(sub_menu)
         doc = App.ActiveDocument
         selected = self._selected_part()
         if selected:
@@ -306,20 +303,22 @@ class SidebarMixin:
             sub_menu.addAction(part["label"]).triggered.connect(lambda _=False, p=part: self._start_sub(p))
         sub_menu.setEnabled(bool(sub_menu.actions()))
         menu.addSeparator()
-        menu.addAction("Rename…").triggered.connect(self.rename_conversation)
+        menus.add(menu, "Rename…", self.rename_conversation, "edit")
         pinned = bool(item_data.get("pinned"))
-        menu.addAction("Unpin" if pinned else "Pin to top").triggered.connect(
-            lambda: (self.store.pin(self.current_key, item_data["id"], not pinned), self.refresh_conversations()))
-        move = menu.addMenu("Move to document")
+        menus.add(menu, "Unpin" if pinned else "Pin to top", lambda: (
+            self.store.pin(self.current_key, item_data["id"], not pinned), self.refresh_conversations()), "pin")
+        move = menus.new(self, "Move to document")
+        move.menuAction().setProperty("line_icon", "right")
+        menu.addMenu(move)
         for d in App.listDocuments().values():
             key = doc_key(d)
             if key != self.current_key:
                 move.addAction(d.Label).triggered.connect(
                     lambda _=False, k=key, label=d.Label: self._move_conversation(item_data["id"], k, label))
         move.setEnabled(bool(move.actions()))
-        menu.addAction("Open in Claude Desktop").triggered.connect(self.open_in_desktop)
+        menus.add(menu, "Open in Claude Desktop", self.open_in_desktop, "open")
         menu.addSeparator()
-        menu.addAction("Delete…").triggered.connect(self.delete_conversation)
+        menus.add(menu, "Delete…", self.delete_conversation, "trash")
         menu.exec(self.conv_list.viewport().mapToGlobal(pos))
 
     def _move_conversation(self, sid: str, key: str, label: str) -> None:
@@ -352,8 +351,6 @@ class SidebarMixin:
         self._close_session()
         if kind == "doc":
             self.store.set_active(self.current_key, value)
-        elif kind == "ext":
-            self.store.add(self.current_key, value["id"], value["title"], value["cwd"] or self._doc_folder())
         elif kind == "pending":
             return
         self._render_active()
@@ -462,7 +459,7 @@ class SidebarMixin:
             return
         if key != self.current_key:
             self.store.open_pending_sub(key, name, parent)
-            doc = self._doc_for_key(key) or (self._open_model(key) if os.path.isfile(key) else None)
+            doc = self._open_or_show(key)
             if doc is not None:
                 self._bring_up(doc)
                 QtCore.QTimer.singleShot(0, self.switch_document)
@@ -648,12 +645,15 @@ class SidebarMixin:
     def switch_document(self) -> None:
         """Show the conversation of the now active document (deferred while Claude is working). A document
         Claude created during the turn takes the running conversation along instead of an empty chat."""
-        key = _doc_key()
-        if self.ending or key == self.current_key or self._working():
+        if self.ending or self._working():
             return
-        doc = App.ActiveDocument
+        key, doc = _doc_key(), App.ActiveDocument
+        for d in App.listDocuments().values():
+            self.doc_keys[d.Name] = doc_key(d)
         carry = doc is not None and doc.Name in self.created_in_turn
-        self.created_in_turn.clear()
+        self.created_in_turn.clear()       # only for the model in front when Claude is done, not for a later one
+        if key == self.current_key:
+            return
         active = self.store.active(self.current_key)
         if carry and active and self.store.active(key) is None:
             debuglog.log("carry", src=self.current_key, dst=key, session=active["id"])
