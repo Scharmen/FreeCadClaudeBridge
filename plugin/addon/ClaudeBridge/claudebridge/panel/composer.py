@@ -267,6 +267,7 @@ class ComposerMixin:
         self.body.setStyleSheet(skin.style_sheet(self.colors))
         for btn, name in self.icon_buttons:
             icons.put(btn, name, self.colors["muted"])
+        self._color_files_strip()
         if icons.available():
             for act, name in self.add_actions:
                 act.setIcon(QtGui.QIcon(icons.pixmap(name, self.colors["muted"])))

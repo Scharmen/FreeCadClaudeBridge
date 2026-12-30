@@ -34,6 +34,12 @@ QPushButton#side {{ background: transparent; border: none; border-radius: 7px; m
 QPushButton#side:hover {{ background: {t['hover']}; }}
 QPushButton#fold {{ text-align: left; padding: 2px 0; }}
 QPushButton#fold:hover {{ color: {t['text']}; }}
+QWidget#filesStrip {{ background: transparent; border: none; border-top: 1px solid {t['line']};
+    border-bottom: 1px solid {t['line']}; }}
+QPushButton#fileLink {{ background: transparent; border: none; margin: 0; min-width: 0; min-height: 0;
+    padding: 2px 0; text-align: left; font-weight: normal; color: {t['link']}; }}
+QPushButton#fileLink:hover, QPushButton#fileLink:focus {{ text-decoration: underline; }}
+QPushButton#fileLink:disabled {{ color: {t['muted']}; }}
 QPushButton#pill, QPushButton#main {{ min-width: 0; min-height: 0; margin: 0; padding: 5px 12px;
     border-radius: 8px; font-weight: normal; }}
 QPushButton#pill {{ background: transparent; border: 1px solid {t['line']}; color: {t['text']}; }}

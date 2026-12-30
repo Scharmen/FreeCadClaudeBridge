@@ -36,6 +36,7 @@ from .common import (
 )
 from .composer import PLACEHOLDER, ComposerMixin
 from .exporting import ExportMixin
+from .files_strip import FilesStripMixin
 from .results import ResultsMixin
 from .resuming import ResumeMixin
 from .saving import SavingMixin
@@ -54,7 +55,7 @@ from .widgets import _ActiveDocWatcher
 
 
 class ChatPanel(ComposerMixin, SidebarMixin, ApprovalsMixin, AttachmentsMixin, UpdatesMixin, SignInMixin, SavingMixin,
-                ResultsMixin, ResumeMixin, ExportMixin,
+                ResultsMixin, ResumeMixin, ExportMixin, FilesStripMixin,
                 QtWidgets.QDockWidget):
     def __init__(self, parent: Any = None) -> None:
         super().__init__("Claude", parent)
@@ -128,6 +129,7 @@ class ChatPanel(ComposerMixin, SidebarMixin, ApprovalsMixin, AttachmentsMixin, U
         lay.setContentsMargins(0, 0, 0, 0)
         lay.setSpacing(0)
         lay.addLayout(self._build_header())
+        lay.addWidget(self._build_files_strip())
 
         self.view = ChatView()
         self.view.anchorClicked.connect(self._on_link)
@@ -1006,6 +1008,7 @@ class ChatPanel(ComposerMixin, SidebarMixin, ApprovalsMixin, AttachmentsMixin, U
         self._last_tick = now
         self._follow_theme()
         self._show_export()
+        self._show_model_files()
         if self.perms:
             self.approve_bar.setVisible(self._bar_needed())
         if not self._working():

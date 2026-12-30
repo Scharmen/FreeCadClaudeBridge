@@ -16,6 +16,7 @@ import os
 import re
 
 PARAM = "ProjectsFolder"
+UNNAMED = re.compile(r"Unnamed\d*")
 SUBFOLDERS = {"export": "exports", "print": "print", "reference": "references"}
 
 
@@ -88,6 +89,62 @@ def files(folder: str, limit: int = 200) -> list[str]:
     return [p for _, p in sorted(found, reverse=True)[:limit]]
 
 
+EXPORT_TYPES = ("3mf", "stl", "step", "stp", "iges", "igs", "brep", "obj", "ply", "amf", "dxf")
+TOGETHER = 600.0       # seconds: files written this close to each other are one export
+AFTER_EXPORT = 60.0    # seconds: the chat saves the model right after an answer, also after one that only exported
+
+
+def changed(path: str) -> float:
+    """When a file was last written; 0 if there is none."""
+    try:
+        return os.path.getmtime(path)
+    except OSError:
+        return 0.0
+
+
+def latest_exports(folder: str, model: str, label: str, root: str) -> list[str]:
+    """The newest print or CAD files of a model: all files of the last export, a 3MF standing for its STL."""
+    if not model and (UNNAMED.fullmatch(label or "Unnamed") or _has_other_models(folder, "")):
+        return []                        # not saved yet, and the folder of its name belongs to another model
+    refs = os.path.join(folder, SUBFOLDERS["reference"]) + os.sep
+    found = [p for p in files(folder, 5000)
+             if p.rpartition(".")[2].lower() in EXPORT_TYPES and not p.startswith(refs)]
+    inside = os.path.normcase(os.path.abspath(folder)).startswith(
+        os.path.normcase(os.path.join(os.path.abspath(root), "")))
+    if not inside and _has_other_models(folder, model):          # a shared folder: only what carries the name
+        names = tuple({folder_name(n).lower() for n in (label, os.path.splitext(os.path.basename(model))[0]) if n})
+        found = [p for p in found if os.path.basename(p).lower().startswith(names)]
+    if not found:
+        return []
+    times = {p: changed(p) for p in found}
+    newest = max(times.values())
+    last = [p for p in found if newest - times[p] <= TOGETHER]
+    printable = [p for p in last if p.lower().endswith(".3mf")]
+    if printable:
+        # a folder inside print/ is one kit, however long making it took
+        kit = os.path.dirname(max(printable, key=times.__getitem__))
+        prints = os.path.join(folder, SUBFOLDERS["print"]) + os.sep
+        more = [p for p in found if kit.startswith(prints) and os.path.dirname(p) == kit
+                and p.lower().endswith(".3mf")]
+        last = list({*printable, *more})
+    return sorted(last, key=lambda p: (os.path.dirname(p).lower(), os.path.basename(p).lower()))
+
+
+def _has_other_models(folder: str, model: str) -> bool:
+    try:
+        names = os.listdir(folder)
+    except OSError:
+        return False
+    own = os.path.basename(model).lower()
+    return any(n.lower().endswith(".fcstd") and n.lower() != own for n in names)
+
+
+def older(exports: list[str], model: str) -> bool:
+    """Whether the model was saved after these files were made, so they may not show its last changes."""
+    made = [t for t in map(changed, exports) if t]
+    return bool(made) and changed(model) - min(made) > AFTER_EXPORT
+
+
 def free_name(folder: str, label: str, ext: str) -> str:
     """A path in `folder` that does not exist yet: "Car.3mf", then "Car (2).3mf"."""
     base, n = folder_name(label), 1
@@ -102,7 +159,7 @@ def context(file: str, label: str, root: str, home: str = "") -> str:
     """For Claude's context line: where this model's files go."""
     folder = project_folder(file, label, root, home)
     rules = "exports/ for STL, 3MF, STEP; references/ for pictures"
-    if not file and re.fullmatch(r"Unnamed\d*", label or "Unnamed"):
+    if not file and UNNAMED.fullmatch(label or "Unnamed"):
         return (f"Not saved yet and without a name: give the model a short, fitting name (doc.Label) and save it as "
                 f"{os.path.join(root, '<name>', '<name>.FCStd')}; {rules}")
     if not file:

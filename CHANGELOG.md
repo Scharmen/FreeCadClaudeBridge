@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- The chat always links the current files of the model it is about: two lines under the title show the model file and its newest print or CAD files, and follow when you switch to another model. A click shows the file in Finder or Explorer; several files made together open as a list. The lines also say when the model has changes that are not saved, and when the print files are older than the model.
+
 ## 1.30.1 – clean lettering on the first layer
 
 - Print files: fine letters and lines are measured against the line the printer really lays. The usual profiles for a 0.4 mm nozzle print 0.5 mm wide lines on the first layer and 0.42 mm above, so lettering 0.4 mm wide was called printable and then left out by the slicer. The export now names every part with strokes that are too narrow, with the width, the line and the width that is safe. The same goes for strokes that hold one line but not two (0.8 mm on the first layer): they came out frayed and with gaps. The export switches on variable line width (Arachne) for that object in the 3MF, so that OrcaSlicer, Bambu Studio and slicers built on them print it, and keeps the slicer from shrinking the first layer of a letter that is a print of its own. Objects without such strokes keep the settings of your profile.

@@ -54,7 +54,7 @@ The setup window checks what is missing, offers to install it, then adds the `fr
 
 - **Ask in the panel**, e.g. "a 40 × 30 × 10 mm block with a 10 mm hole, export it as STEP". Your active document and selection go along, so "make this face 2 mm thicker" works. ⚡ **Auto** skips the approvals; **Stop** ends a turn.
 - **Conversations belong to models:** clicking one opens its model and continues the same session. For a model in parts, ask for **sub chats** ("open sub chats for the roof and the ground floor", or `/sub Roof`): each starts with the main chat's history and changes only its part.
-- **One folder per model:** `~/Documents/FreeCAD Projects/<Name>/` with the model, `exports/`, `print/` and `references/`.
+- **One folder per model:** `~/Documents/FreeCAD Projects/<Name>/` with the model, `exports/`, `print/` and `references/`. The two lines under the panel's title always link the model file and its newest print files; a click shows them in Finder or Explorer.
 - **From pictures:** drop a photo or sketch into the chat; Claude can trace it, turn it into a relief, or compare the model against it.
 - **See what changed:** after an answer that changed the model, the chat shows it before and after with the changes outlined, and buttons to export or check it without Claude.
 - **Model, effort, permissions** above the chat; hover over any control for what it does. The header shows your plan and usage.

@@ -516,6 +516,43 @@ def test_export_without_claude(panel, tmp_path):
     assert any("Toy.3mf" in n for n in names) and any("Lid.3mf" in n for n in names)
 
 
+def test_the_chat_always_links_the_files_of_its_model(panel, tmp_path):
+    strip = PANEL + ("_result = dict(shown=not p.files_strip.isHidden(), model=p.model_link.whole, "
+                     "state=p.model_state.text(), can=p.model_link.isEnabled(), "
+                     "exports=not p.export_row_box.isHidden(), export=p.export_link.whole, note=p.export_note.text())")
+    assert wait_for("p.model_state.text() == 'Not saved yet'")
+    new = py(strip)
+    assert new["shown"] and not new["can"] and not new["exports"], new
+    folder = tmp_path / "Toy"
+    (folder / "exports").mkdir(parents=True)
+    py(f"doc.addObject('Part::Box', 'Cube')\ndoc.recompute()\ndoc.saveAs({str(folder / 'Toy.FCStd')!r})")
+    assert wait_for("p.model_link.whole == 'Toy.FCStd' and p.model_link.isEnabled()")
+    assert not py(strip)["exports"]
+    for name in ("Lid.3mf", "Base.3mf"):
+        (folder / "exports" / name).write_text("x", encoding="utf-8")
+    assert wait_for("p.export_link.whole + p.export_link.more == 'Base.3mf  +1'"), py(strip)
+    old = time.time() - 3600
+    for name in ("Lid.3mf", "Base.3mf"):
+        os.utime(folder / "exports" / name, (old, old))
+    assert wait_for("'older than the model' in p.export_note.text()"), py(strip)
+    shown = py(PANEL + """
+from claudebridge.panel import files_strip
+real, opened = files_strip.reveal, []
+files_strip.reveal = opened.append
+p.model_link.click()
+p._file_clicked(p.shown_exports[:1])
+names = [a.text() for a in p._files_menu(p.shown_exports).actions()]
+files_strip.reveal = real
+_result = [opened, names]
+""")
+    assert shown == [[str(folder / "Toy.FCStd"), str(folder / "exports" / "Base.3mf")], ["Base.3mf", "Lid.3mf"]]
+    py("doc.Cube.Length = 20\ndoc.recompute()\nGui.getDocument(doc.Name).Modified = True")
+    assert wait_for("p.model_state.text() == 'Unsaved changes'"), py(strip)
+    (folder / "exports" / "Lid.3mf").unlink()
+    (folder / "exports" / "Base.3mf").unlink()
+    assert wait_for("p.export_row_box.isHidden()"), "a deleted file is not linked any more"
+
+
 def test_one_button_sends_and_stops(panel):
     look = PANEL + "_result = [p.send_btn.accessibleName(), p.send_btn.property('idle')]"
     assert py(PANEL + "p.input.clear()\n" + look) == ["Send", "true"]
