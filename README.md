@@ -4,9 +4,9 @@ Design **models for 3D printing by chat**: describe what you want to Claude in a
 
 The main focus of this project is printable models: toys, storage, figures, scale models and spare parts that come out of the printer ready to use.
 
-![FreeCAD with an Audi RS5 at 1:24 and the Claude panel, which lists the parts that are delicate to print](docs/images/freecad-window.png)
+![FreeCAD with an Audi RS5 at 1:24 and the Claude chat, whose table lists the details that are delicate to print](docs/images/freecad-window.png)
 
-*An Audi RS5 at 1:24 (85 parts), built by Claude from photos, and Claude's answer to which details are delicate to print. FreeCAD 1.1 on macOS; the 3D view is FreeCAD's own image export.*
+*An Audi RS5 at 1:24, built by Claude from photos, and Claude's answer to which details are delicate to print. Version 1.31.1 with FreeCAD 1.1 on macOS; the 3D view is FreeCAD's own image export.*
 
 ## Made by chat
 
@@ -23,7 +23,7 @@ Each built from a few sentences in the chat panel (renders of the real files):
 
 You need **[FreeCAD](https://www.freecad.org/downloads.php) 1.0+** and **[Claude Desktop](https://claude.ai/download)**, signed in (on Linux, [Claude Code](https://claude.com/claude-code) is enough).
 
-**Download the installer and open it:** [macOS](https://github.com/Scharmen/FreeCadClaudeBridge/releases/download/v1.23.1/FreeCAD-Claude-Installer-macOS.dmg) · [Windows](https://github.com/Scharmen/FreeCadClaudeBridge/releases/download/v1.23.1/FreeCAD-Claude-Installer-Windows.cmd) · [Linux](https://github.com/Scharmen/FreeCadClaudeBridge/releases/download/v1.23.1/FreeCAD-Claude-Installer-Linux.sh) (run it with `sh`). It always installs the current version.
+**Download the installer and open it:** [macOS](https://github.com/Scharmen/FreeCadClaudeBridge/releases/latest/download/FreeCAD-Claude-Installer-macOS.dmg) · [Windows](https://github.com/Scharmen/FreeCadClaudeBridge/releases/latest/download/FreeCAD-Claude-Installer-Windows.cmd) · [Linux](https://github.com/Scharmen/FreeCadClaudeBridge/releases/latest/download/FreeCAD-Claude-Installer-Linux.sh) (run it with `sh`). The links always lead to the newest [release](https://github.com/Scharmen/FreeCadClaudeBridge/releases/latest).
 
 **macOS blocks it the first time**, because it is not signed by Apple: double-click *Install FreeCAD Claude* in the disk image, close the warning, then choose *System Settings → Privacy & Security → Open Anyway* and confirm. On macOS 14 and older, right-click → *Open* is enough.
 
@@ -50,25 +50,26 @@ The setup window checks what is missing, offers to install it, then adds the `fr
 
 ## Use
 
-![The Claude panel on the dollhouse: a main chat with a sub chat, a table answer and the turn footer](docs/images/panel.png)
+![The Claude chat on the dollhouse: a main chat with three sub chats, a table answer and the line that names the model](docs/images/panel.png)
 
 - **Ask in the panel**, e.g. "a 40 × 30 × 10 mm block with a 10 mm hole, export it as STEP". Your active document and selection go along, so "make this face 2 mm thicker" works. ⚡ **Auto** skips the approvals; **Stop** ends a turn.
-- **Conversations belong to models:** clicking one opens its model and continues the same session. For a model in parts, ask for **sub chats** ("open sub chats for the roof and the ground floor", or `/sub Roof`): each starts with the main chat's history and changes only its part.
+- **Chats belong to models:** clicking one opens its model and continues the same session. **New model** starts an empty file with its own chat, **New sub chat** another chat about the current model. For a model in parts, ask for sub chats ("open sub chats for the roof and the ground floor", or `/sub Roof`): each starts with the main chat's history and changes only its part.
 - **One folder per model:** `~/Documents/FreeCAD Projects/<Name>/` with the model, `exports/`, `print/` and `references/`. The two lines under the panel's title always link the model file and its newest print files; a click shows them in Finder or Explorer.
-- **From pictures:** drop a photo or sketch into the chat; Claude can trace it, turn it into a relief, or compare the model against it.
+- **From pictures:** drop a photo or sketch into the chat; Claude reads its details, also in shadow, can trace it, turn it into a relief, or compare the model against it. The chat shows which pictures it compares and which web pages it reads.
 - **See what changed:** after an answer that changed the model, the chat shows it before and after with the changes outlined, and buttons to export or check it without Claude.
-- **Model, effort, permissions** above the chat; hover over any control for what it does. The header shows your plan and usage.
+- **Model, effort, permissions** sit in the text field, with the exact model version (Opus 5.6 by default); the line under each answer names the model that gave it. Hover over any control for what it does. The header shows your plan and usage.
 - **Plan used up?** The chat says which limit it was and when it resets, keeps your message, and offers to continue automatically after the reset. FreeCAD has to stay open with the model in front.
 - **In Claude Code:** just ask; the `freecad` tools talk to the running FreeCAD.
 
-![The chat with pictures of the car before and after its rims changed colour, and the buttons Export 3MF, Only the selected part and Check print](docs/images/panel-before-after.png)
+![The chat with pictures of the car before and after its rims turned gold, and the buttons Export 3MF, Only the selected part and Check print](docs/images/panel-before-after.png)
 
 ## Printing
 
-![The 3D print dialog next to pages of the generated assembly guide](docs/images/print-export.png)
+![The 3D print dialog for the dollhouse next to three pages of the assembly guide it made](docs/images/print-export.png)
 
 - **3D print** (the cube) in the panel (or the File menu) asks for your printer and whether to plug or glue, and writes into the model's `print/` folder.
 - **One print where possible:** the whole model as one coloured 3MF and STL; moving parts (wheels, knobs) apart with axles. What one print cannot hold becomes a kit: bodies that touch print together in as many colours as your printer has slots, and each remaining part plugs into its host with a keyed peg, a pocket or its own seat. Glue is the last resort, and the guide says where and why.
+- **A running export is always visible:** a strip above the text field shows the step and the time, with **Cancel**, and offers the folder when it is done.
 - **No slicer program** is needed, looked for or started; you open the finished 3MF in the slicer you like.
 - **A PDF assembly guide** with what to print, the steps and what to paint.
 - **Before export**, Claude checks walls, overhangs, fits and stability with `check_all`. With `slice_check` it slices the model itself, with no slicer program installed, and simulates the print layer by layer for your printer: parts that would start in mid air, arms that hang free, bridges, walls thinner than the nozzle, what supports would cost, print time and filament. It also writes G-code for a look in any G-code viewer.
@@ -102,7 +103,7 @@ Local only (Unix socket or TCP on 127.0.0.1) with a mutual token handshake; ever
 
 ## Development
 
-`make test` (unit tests), `make itest` (against a running FreeCAD), `make lint`, `make bench` (design benchmark in a separate FreeCAD). User numbers: the daily `Traffic` workflow keeps GitHub's clone and visitor counts on branch [`stats`](https://github.com/Scharmen/FreeCadClaudeBridge/tree/stats) (needs the repository secret `TRAFFIC_TOKEN`); the plugin itself sends nothing. Layout and conventions: [CLAUDE.md](CLAUDE.md).
+`make test` (unit tests), `make itest` (against a running FreeCAD), `make lint`, `make bench` (design benchmark in a separate FreeCAD). User numbers: the daily `Traffic` workflow keeps GitHub's clone and visitor counts on branch `stats` (needs the repository secret `TRAFFIC_TOKEN`); the plugin itself sends nothing. Layout and conventions: [CLAUDE.md](CLAUDE.md).
 
 ## License
 
